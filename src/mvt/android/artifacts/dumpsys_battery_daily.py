@@ -53,6 +53,16 @@ class DumpsysBatteryDailyArtifact(AndroidArtifact):
         daily_updates: list[dict[str, Any]] = []
         records: list[dict[str, Any]] = []
         for line in output.splitlines():
+            if line.startswith("  Current start time: "):
+                # The changes recorded since the last daily rollover are
+                # printed before the first "Daily from" block. That period
+                # was still open when the dump was taken, so it has no end.
+                daily = {
+                    "period_start": self._format_daily_timestamp(line[22:].strip()),
+                    "period_end": None,
+                }
+                continue
+
             if line.startswith("  Daily from "):
                 if len(daily_updates) > 0:
                     records.extend(daily_updates)
@@ -125,7 +135,7 @@ class DumpsysBatteryDailyArtifact(AndroidArtifact):
             records,
             key=lambda record: (
                 record["period_start"],
-                record["period_end"],
+                record["period_end"] or "",
                 record["package_name"],
             ),
         ):
