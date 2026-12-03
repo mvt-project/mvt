@@ -13,7 +13,7 @@ Contributing to an open-source project like MVT might seem overwhelming at first
  Here's how you can get started:
 
 1. **Explore the codebase:**
-    - Browse the repository to get familar with MVT. Many MVT modules are simple in functionality and easy to understand.
+    - Browse the repository to get familiar with MVT. Many MVT modules are simple in functionality and easy to understand.
     - Look for `TODO:` or `FIXME:` comments in the code for areas that need attention.
 
 2. **Check Github issues:**
@@ -27,7 +27,7 @@ Contributing to an open-source project like MVT might seem overwhelming at first
 
 1. **Report issues:**
 
- - Found a bug? Please check existing issues to see if it's already reported. If not, open a new issue. Mobile operating systems and databases are constantly evolving, an new errors may appear spontaniously in new app versions.
+ - Found a bug? Please check existing issues to see if it's already reported. If not, open a new issue. Mobile operating systems and databases are constantly evolving, an new errors may appear spontaneously in new app versions.
 
  **Please provide as much information as possible about the prodblem including: any error messages, steps to reproduce the problem, and any logs or screenshots that can help.**
 
