@@ -55,8 +55,15 @@ class AQFPackages(AndroidQFModule):
     def check_indicators(self) -> None:
         for result in self.results:
             if result["name"] in ROOT_PACKAGES:
+                installed = result.get("installed")
+                if installed is True:
+                    package_state = "an installed package"
+                elif installed is False:
+                    package_state = "a package record (not installed)"
+                else:
+                    package_state = "a package record (installation state unknown)"
                 self.alertstore.medium(
-                    f'Found an installed package related to rooting/jailbreaking: "{result["name"]}"',
+                    f'Found {package_state} related to rooting/jailbreaking: "{result["name"]}"',
                     "",
                     result,
                 )
