@@ -237,13 +237,24 @@ def test_check_androidqf_rejects_negative_virustotal_delay(data_path):
         ({"app_cert_hashes": ["b" * 64]}, "b" * 64),
     ],
 )
+@pytest.mark.parametrize(
+    "state_fields, expected_wording",
+    [
+        ({"installed": True}, "Found an installed package"),
+        ({"installed": False}, "a package record (not installed)"),
+        ({"installed": None}, "installation state unknown"),
+        ({}, "installation state unknown"),
+    ],
+)
 def test_root_package_heuristic_preserves_exact_ioc_checks(
-    indicators_factory, indicator_kwargs, expected_value
+    indicators_factory, indicator_kwargs, expected_value, state_fields, expected_wording
 ):
     module = AQFPackages(
         results=[
             {
                 "name": "com.topjohnwu.magisk",
+                "user_id": 10,
+                **state_fields,
                 "installer": "com.android.vending",
                 "system": False,
                 "files": [
@@ -266,7 +277,10 @@ def test_root_package_heuristic_preserves_exact_ioc_checks(
     matches = [a for a in module.alertstore.alerts if a.matched_indicator]
     assert len(matches) == 1
     assert matches[0].matched_indicator.value == expected_value
-    assert any("rooting/jailbreaking" in a.message for a in module.alertstore.alerts)
+    heuristic = next(
+        a for a in module.alertstore.alerts if "rooting/jailbreaking" in a.message
+    )
+    assert expected_wording in heuristic.message
 
 
 @pytest.mark.parametrize("with_indicators", [False, True])
