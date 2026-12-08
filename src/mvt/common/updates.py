@@ -566,7 +566,7 @@ class IndicatorsUpdates:
 
         return ioc_path
 
-    def update(self) -> None:
+    def update(self) -> bool:
         self.set_latest_check()
 
         if not os.path.exists(MVT_INDICATORS_FOLDER):
@@ -574,11 +574,14 @@ class IndicatorsUpdates:
 
         index = self.get_remote_index()
         if not index:
-            return
+            return False
 
+        attempted = 0
+        downloaded = 0
         legacy_names: set[str] = set()
         protected_names: set[str] = set()
         for ioc in index.get("indicators", []):
+            attempted += 1
             ioc_type = ioc.get("type", "")
 
             if ioc_type == "github":
@@ -608,6 +611,7 @@ class IndicatorsUpdates:
                 protected_names.add(legacy_name)
                 continue
 
+            downloaded += 1
             legacy_names.add(legacy_name)
             log.info(
                 'Downloaded indicators "%s" to %s', ioc.get("name"), ioc_local_path
@@ -629,7 +633,12 @@ class IndicatorsUpdates:
                 if file_id is not None and file_id not in protected_ids:
                     cached_file.unlink(missing_ok=True)
 
+        if attempted and not downloaded:
+            log.error("None of the %d indicator files could be downloaded", attempted)
+            return False
+
         self.set_latest_update()
+        return True
 
     def _get_remote_file_latest_commit(
         self, owner: str, repo: str, branch: str, path: str
