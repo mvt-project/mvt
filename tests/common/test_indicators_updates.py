@@ -142,3 +142,42 @@ def test_refresh_uses_filesystem_case_rules(
         "current.example",
         "updated-other.example" if other_status == 200 else "cached-other.example",
     }
+
+
+def test_update_reports_failure_when_index_is_unavailable(
+    updater_and_cache, monkeypatch
+):
+    updater, _ = updater_and_cache
+    monkeypatch.setattr(updater, "get_remote_index", lambda: None)
+
+    assert updater.update() is False
+    assert updater.get_latest_update() == 0
+
+
+def test_update_reports_failure_when_every_download_fails(
+    updater_and_cache, monkeypatch
+):
+    updater, _ = updater_and_cache
+    url = "https://tools.example/iocs.stix2"
+    _mock_downloads(
+        monkeypatch, updater, {url: SimpleNamespace(status_code=503, text="")}
+    )
+
+    assert updater.update() is False
+    assert updater.get_latest_update() == 0
+
+
+def test_download_iocs_exits_nonzero_when_update_fails(monkeypatch):
+    from click.testing import CliRunner
+
+    from mvt import cli as mvt_cli
+
+    class FailingUpdates:
+        def update(self):
+            return False
+
+    monkeypatch.setattr(mvt_cli, "IndicatorsUpdates", FailingUpdates)
+
+    result = CliRunner().invoke(mvt_cli.download_iocs, [])
+
+    assert result.exit_code == 1

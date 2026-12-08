@@ -70,7 +70,8 @@ def cli(ctx, disable_update_check, disable_indicator_update_check, verbose):
 @cli.command("download-iocs", context_settings=CONTEXT_SETTINGS, help=HELP_MSG_STIX2)
 def download_iocs():
     ioc_updates = IndicatorsUpdates()
-    ioc_updates.update()
+    if not ioc_updates.update():
+        raise click.exceptions.Exit(1)
 
 
 # ==============================================================================
