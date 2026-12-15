@@ -339,3 +339,39 @@ class TestIndicators:
             match = ind.check_url(url)
             assert match is not None
             assert match.ioc.value == "web.evil.com"
+
+    def test_check_url_matches_www_domain_indicator(self, tmp_path):
+        import json
+
+        stix_file = tmp_path / "www-domain.stix2"
+        stix_file.write_text(
+            json.dumps(
+                {
+                    "objects": [
+                        {
+                            "type": "indicator",
+                            "pattern": "[domain-name:value = 'www.evil.com']",
+                        }
+                    ]
+                }
+            ),
+            encoding="utf-8",
+        )
+        ind = Indicators(log=logging)
+        ind.load_indicators_files([str(stix_file)], load_default=False)
+
+        for url in (
+            "https://www.evil.com/path",
+            "http://WWW.EVIL.COM/",
+            "https://evil.com/path",
+        ):
+            match = ind.check_url(url)
+            assert match is not None
+            assert match.ioc.value == "www.evil.com"
+
+        for url in (
+            "https://other.evil.com/path",
+            "https://www.notevil.com/path",
+            "https://www.evil.com.attacker.net/path",
+        ):
+            assert ind.check_url(url) is None
