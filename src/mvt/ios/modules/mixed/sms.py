@@ -8,6 +8,7 @@ import sqlite3
 from base64 import b64encode
 from typing import Optional
 
+from mvt.common.module import DatabaseCorruptedError
 from mvt.common.module_types import (
     ModuleAtomicResult,
     ModuleResults,
@@ -130,20 +131,9 @@ class SMS(IOSExtraction):
         except sqlite3.DatabaseError as exc:
             conn.close()
             if "database disk image is malformed" in str(exc):
-                assert self.file_path is not None
-                self._recover_sqlite_db_if_needed(self.file_path, forced=True)
-                conn = self._open_sqlite_db(self.file_path)
-                cur = conn.cursor()
-                cur.execute(
-                    """
-                    SELECT
-                        message.*,
-                        handle.id as "phone_number"
-                    FROM message, handle
-                    WHERE handle.rowid = message.handle_id;
-                """
-                )
-                items = list(cur)
+                raise DatabaseCorruptedError(
+                    f"SMS database is malformed: {exc}"
+                ) from exc
             elif "no such table" in str(exc):
                 self.log.info(
                     "No SMS tables found in the database, skipping: %s", exc

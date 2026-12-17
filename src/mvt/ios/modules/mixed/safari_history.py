@@ -130,7 +130,6 @@ class SafariHistory(IOSExtraction):
                 )
 
     def _process_history_db(self, history_path):
-        self._recover_sqlite_db_if_needed(history_path)
         conn = self._open_sqlite_db(history_path)
         cur = conn.cursor()
         cur.execute(
