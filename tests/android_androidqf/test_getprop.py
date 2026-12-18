@@ -40,6 +40,38 @@ class TestAndroidqfGetpropAnalysis:
         assert len(m.timeline) == 0
         assert len(m.alertstore.alerts) == 0
 
+    def test_wear_os_device_is_reported(self, tmp_path, caplog):
+        acquisition = tmp_path / "acquisition"
+        acquisition.mkdir()
+        (acquisition / "getprop.txt").write_text(
+            "[ro.build.characteristics]: [nosdcard,watch]\n"
+            "[ro.product.model]: [Pixel Watch 3]\n",
+            encoding="utf-8",
+        )
+
+        m = AQFGetProp(target_path=str(acquisition), log=logging.getLogger())
+        m.from_dir(str(tmp_path), list_files(str(acquisition)))
+        with caplog.at_level(logging.INFO):
+            run_module(m)
+
+        assert "Detected a Wear OS device (Pixel Watch 3)" in caplog.text
+
+    def test_phone_is_not_reported_as_wear_os(self, tmp_path, caplog):
+        acquisition = tmp_path / "acquisition"
+        acquisition.mkdir()
+        (acquisition / "getprop.txt").write_text(
+            "[ro.build.characteristics]: [default]\n"
+            "[ro.product.model]: [Pixel 9]\n",
+            encoding="utf-8",
+        )
+
+        m = AQFGetProp(target_path=str(acquisition), log=logging.getLogger())
+        m.from_dir(str(tmp_path), list_files(str(acquisition)))
+        with caplog.at_level(logging.INFO):
+            run_module(m)
+
+        assert "Wear OS" not in caplog.text
+
     def test_androidqf_getprop_detection(self, indicator_file):
         data_path = get_android_androidqf()
         m = AQFGetProp(target_path=data_path, log=logging)
