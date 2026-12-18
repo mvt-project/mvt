@@ -19,7 +19,17 @@ be run automatically with:
 make check
 ```
 
-Run these tests before making new commits or opening pull requests.
+Run these checks before making new commits or opening pull requests.
+
+To run the additional [ty](https://docs.astral.sh/ty/) type checker:
+
+```bash
+make ty
+```
+
+ty checks the source tree using the locked project environment. Its version is
+pinned separately for this initial evaluation. The ty CI check is advisory for
+now; mypy remains part of `make check` and continues to run independently in CI.
 
 ## Module dependencies
 
