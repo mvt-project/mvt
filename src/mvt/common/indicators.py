@@ -470,9 +470,13 @@ class Indicators:
 
         # If all parsing worked, we start walking through available domain
         # indicators.
-        for _, ioc in domain_matcher.iter(final_url.domain.lower()):
+        # URL.domain drops a leading "www." from the host, so it is dropped
+        # from the indicator too. Otherwise an indicator for a www host (such
+        # as "www.example.com") could never match, not even that exact host.
+        domain = final_url.domain.lower()
+        for _, ioc in domain_matcher.iter(f"www.{domain}"):
             # First we check the full domain.
-            if final_url.domain.lower() == ioc.value:
+            if ioc.value.removeprefix("www.") == domain:
                 if orig_url.is_shortened and orig_url.url != final_url.url:
                     message = f'Found a known suspicious domain {final_url.url} shortened as {orig_url.url} matching indicator "{ioc.value}" from "{ioc.name}"'
                 else:
