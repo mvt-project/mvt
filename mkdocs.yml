@@ -78,4 +78,5 @@ nav:
         - Custom CLI Commands: "development/custom_commands.md"
         - Plugin Configuration: "development/plugin_configuration.md"
         - Managing Plugins: "development/plugins.md"
+    - Translations: "translations.md"
     - License: "license.md"
