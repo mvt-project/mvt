@@ -246,3 +246,108 @@ class TestCheckAndroidqfCommand:
 
         assert not os.path.exists(escaped_path)
         assert "Skipping unsafe intrusion log archive entry" in caplog.text
+
+
+class TestAndroidQFHashesVerification:
+    @staticmethod
+    def _sha256(data: bytes) -> str:
+        import hashlib
+
+        return hashlib.sha256(data).hexdigest()
+
+    def test_missing_hashes_csv_logs_info_and_continues(self, tmp_path, caplog):
+        data_path = tmp_path / "androidqf"
+        data_path.mkdir()
+        (data_path / "acquisition.json").write_text(
+            json.dumps({"started": "2026-01-01T00:00:00Z"})
+        )
+
+        with caplog.at_level(logging.INFO, logger="mvt.android.cmd_check_androidqf"):
+            command = CmdAndroidCheckAndroidQF(target_path=str(data_path))
+            command.init()
+
+        assert any(
+            "No hashes.csv integrity file found" in rec.getMessage()
+            and rec.levelno == logging.INFO
+            for rec in caplog.records
+        )
+
+    def test_valid_hashes_csv_in_directory_logs_info(self, tmp_path, caplog):
+        data_path = tmp_path / "androidqf"
+        (data_path / "apks").mkdir(parents=True)
+        acq_bytes = b'{"started": "2026-01-01T00:00:00Z"}'
+        apk_bytes = b"sample-apk-content"
+        (data_path / "acquisition.json").write_bytes(acq_bytes)
+        (data_path / "apks" / "app.apk").write_bytes(apk_bytes)
+        (data_path / "hashes.csv").write_text(
+            f"acquisition.json,{self._sha256(acq_bytes)}\n"
+            f"apks/app.apk,{self._sha256(apk_bytes)}\n"
+        )
+
+        with caplog.at_level(logging.INFO, logger="mvt.android.cmd_check_androidqf"):
+            command = CmdAndroidCheckAndroidQF(target_path=str(data_path))
+            command.init()
+
+        assert any(
+            "all 2 entries in hashes.csv verified" in rec.getMessage()
+            and rec.levelno == logging.INFO
+            for rec in caplog.records
+        )
+        assert not any(
+            "AndroidQF integrity check:" in rec.getMessage()
+            and rec.levelno == logging.WARNING
+            for rec in caplog.records
+        )
+
+    def test_valid_hashes_csv_in_zip_logs_info(self, tmp_path, caplog):
+        zip_path = tmp_path / "acq.zip"
+        acq_bytes = b'{"started": "2026-01-01T00:00:00Z"}'
+        log_bytes = b"command output"
+        hashes_csv = (
+            f"acquisition.json,{self._sha256(acq_bytes)}\n"
+            f"command.log,{self._sha256(log_bytes)}\n"
+        )
+        with zipfile.ZipFile(zip_path, "w") as zf:
+            zf.writestr("acquisition.json", acq_bytes)
+            zf.writestr("command.log", log_bytes)
+            zf.writestr("hashes.csv", hashes_csv)
+
+        with caplog.at_level(logging.INFO, logger="mvt.android.cmd_check_androidqf"):
+            command = CmdAndroidCheckAndroidQF(target_path=str(zip_path))
+            command.init()
+
+        assert any(
+            "all 2 entries in hashes.csv verified" in rec.getMessage()
+            and rec.levelno == logging.INFO
+            for rec in caplog.records
+        )
+
+    def test_hashes_csv_reports_mismatch_missing_and_unlisted(self, tmp_path, caplog):
+        zip_path = tmp_path / "tampered.zip"
+        acq_bytes = b'{"started": "2026-01-01T00:00:00Z"}'
+        tampered_bytes = b"modified-data"
+        extra_bytes = b"unlisted-file"
+        hashes_csv = (
+            f"acquisition.json,{self._sha256(acq_bytes)}\n"
+            f"command.log,{self._sha256(b'original-data')}\n"
+            f"missing.txt,{self._sha256(b'missing')}\n"
+        )
+        with zipfile.ZipFile(zip_path, "w") as zf:
+            zf.writestr("acquisition.json", acq_bytes)
+            zf.writestr("command.log", tampered_bytes)
+            zf.writestr("extra.txt", extra_bytes)
+            zf.writestr("hashes.csv", hashes_csv)
+
+        with caplog.at_level(logging.INFO, logger="mvt.android.cmd_check_androidqf"):
+            command = CmdAndroidCheckAndroidQF(target_path=str(zip_path))
+            command.init()
+
+        warnings = [
+            rec.getMessage() for rec in caplog.records if rec.levelno == logging.WARNING
+        ]
+        assert any('SHA-256 mismatch for "command.log"' in msg for msg in warnings)
+        assert any('listed entry "missing.txt" is missing' in msg for msg in warnings)
+        assert any('unlisted entry "extra.txt" found' in msg for msg in warnings)
+        assert not any(
+            "integrity check passed" in rec.getMessage() for rec in caplog.records
+        )
