@@ -12,6 +12,7 @@ import os
 import shutil
 import tempfile
 import zipfile
+import zlib
 from pathlib import Path
 from typing import List, Optional
 
@@ -226,7 +227,7 @@ class CmdAndroidCheckAndroidQF(Command):
 
         try:
             raw_csv = self._get_file_content(hashes_file).decode("utf-8-sig")
-        except (OSError, UnicodeDecodeError, zipfile.BadZipFile) as exc:
+        except (OSError, UnicodeDecodeError, zipfile.BadZipFile, zlib.error) as exc:
             self.log.warning(
                 'Unable to read AndroidQF hashes.csv "%s": %s. '
                 "Integrity could not be verified.",
@@ -340,6 +341,12 @@ class CmdAndroidCheckAndroidQF(Command):
 
             expected_hashes[entry_name] = expected_digest
 
+        if not expected_hashes:
+            self.log.warning(
+                "AndroidQF integrity check: no entries to verify in hashes.csv."
+            )
+            issues_found += 1
+
         verified_count = 0
         for entry_name, expected_digest in expected_hashes.items():
             matched_path = archive_entries.get(entry_name)
@@ -353,7 +360,7 @@ class CmdAndroidCheckAndroidQF(Command):
 
             try:
                 actual_digest = self._sha256_file(matched_path)
-            except (OSError, zipfile.BadZipFile) as exc:
+            except (OSError, zipfile.BadZipFile, zlib.error) as exc:
                 self.log.warning(
                     'AndroidQF integrity check: unable to hash "%s": %s',
                     entry_name,

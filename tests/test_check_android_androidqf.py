@@ -579,3 +579,31 @@ class TestAndroidQFHashesVerification:
             command.init()
 
         assert self._passed(caplog)
+
+    @pytest.mark.parametrize("member", ["hashes.csv", "command.log"])
+    def test_corrupt_deflate_stream(self, tmp_path, caplog, member):
+        path = tmp_path / "acquisition.zip"
+        with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr("command.log", b"output")
+            archive.writestr("hashes.csv", f"command.log,{self._sha256(b'output')}\n")
+            info = archive.getinfo(member)
+
+        # Set the reserved DEFLATE block type after the local header and ASCII name.
+        data = bytearray(path.read_bytes())
+        data[info.header_offset + 30 + len(member)] |= 0x06
+        path.write_bytes(data)
+
+        with caplog.at_level(logging.INFO):
+            CmdAndroidCheckAndroidQF(target_path=str(path)).init()
+
+        assert any(member in msg for msg in self._warnings(caplog))
+        assert not self._passed(caplog)
+
+    @pytest.mark.parametrize("manifest", ["", "file,sha256\n"])
+    def test_empty_manifest_cannot_pass(self, tmp_path, caplog, manifest):
+        (tmp_path / "hashes.csv").write_text(manifest)
+        with caplog.at_level(logging.INFO):
+            CmdAndroidCheckAndroidQF(target_path=str(tmp_path)).init()
+
+        assert any("no entries" in msg for msg in self._warnings(caplog))
+        assert not self._passed(caplog)
