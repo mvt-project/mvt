@@ -37,6 +37,10 @@ from .version import MVT_VERSION
 
 
 class Command:
+    # Some commands run additional analysis in finish(). Only opt in when
+    # finish() releases resources and is safe after partial initialization.
+    finish_on_error = False
+
     def __init__(
         self,
         target_path: Optional[str] = None,
@@ -726,6 +730,32 @@ class Command:
         # file is reported first and every module gets the same object.
         iocs = self.iocs
 
+        completed = False
+        try:
+            completed = self._run_modules(ordered_modules, iocs)
+        finally:
+            if completed or self.finish_on_error:
+                try:
+                    self.finish()
+                except NotImplementedError:
+                    pass
+
+        if not completed:
+            return
+
+        # We only store the timeline from the parent/main command
+        if self.sub_command:
+            return
+
+        self._store_timeline()
+        self._store_alerts_timeline()
+        self._store_alerts()
+        self._store_urls()
+        self._store_info()
+
+    def _run_modules(
+        self, ordered_modules: list[type[MVTModule]], iocs: Indicators
+    ) -> bool:
         # Commands announce their target from init(), so it goes before the
         # module list.
         try:
@@ -737,7 +767,6 @@ class Command:
 
         executed_by_type: dict[type[MVTModule], MVTModule] = {}
         for module in ordered_modules:
-
             module_logger = get_module_logger(module)
 
             m = module(
@@ -773,7 +802,7 @@ class Command:
                     "The backup appears to be encrypted. "
                     "Please decrypt it first using `mvt-ios decrypt-backup`."
                 )
-                return
+                return False
 
             self.executed.append(m)
             executed_by_type[module] = m
@@ -781,17 +810,4 @@ class Command:
             self.url_results.extend(m.url_results)
             self.alertstore.extend(m.alertstore.alerts)
 
-        try:
-            self.finish()
-        except NotImplementedError:
-            pass
-
-        # We only store the timeline from the parent/main command
-        if self.sub_command:
-            return
-
-        self._store_timeline()
-        self._store_alerts_timeline()
-        self._store_alerts()
-        self._store_urls()
-        self._store_info()
+        return True
