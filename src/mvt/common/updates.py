@@ -574,15 +574,18 @@ class IndicatorsUpdates:
             os.makedirs(MVT_INDICATORS_FOLDER)
 
         index = self.get_remote_index()
-        if not index:
+        if index is None:
             return False
 
-        attempted = 0
+        feeds = index.get("indicators") if isinstance(index, dict) else None
+        if not isinstance(feeds, list) or not feeds:
+            log.error("No indicator files listed in the index")
+            return False
+
         downloaded = 0
         legacy_names: set[str] = set()
         protected_names: set[str] = set()
-        for ioc in index.get("indicators", []):
-            attempted += 1
+        for ioc in feeds:
             ioc_type = ioc.get("type", "")
 
             if ioc_type == "github":
@@ -634,8 +637,8 @@ class IndicatorsUpdates:
                 if file_id is not None and file_id not in protected_ids:
                     cached_file.unlink(missing_ok=True)
 
-        if attempted and not downloaded:
-            log.error("None of the %d indicator files could be downloaded", attempted)
+        if not downloaded:
+            log.error("None of the %d indicator files could be downloaded", len(feeds))
             return False
 
         self.set_latest_update()

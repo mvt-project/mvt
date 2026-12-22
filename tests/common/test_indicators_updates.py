@@ -1,5 +1,6 @@
 import json
 from datetime import datetime, timezone
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -134,7 +135,8 @@ def test_refresh_uses_filesystem_case_rules(
         },
     )
 
-    updater.update()
+    assert updater.update() is True
+    assert updater.get_latest_update() > 0
 
     assert legacy.exists() == shared_file
     loaded = indicators.Indicators()
@@ -186,14 +188,21 @@ def test_should_check_across_daylight_saving_change(
 
     assert updates_class().should_check() == (False, 1)
 
-def test_update_reports_failure_when_index_is_unavailable(
-    updater_and_cache, monkeypatch
+
+@pytest.mark.parametrize("index", [None, {}, {"indicators": None}, {"indicators": []}])
+def test_unavailable_or_empty_index_preserves_previous_update(
+    updater_and_cache, monkeypatch, index
 ):
-    updater, _ = updater_and_cache
-    monkeypatch.setattr(updater, "get_remote_index", lambda: None)
+    updater, cache = updater_and_cache
+    cached = cache / "tools.example_iocs.stix2"
+    cached.write_text(_bundle("cached.example"), encoding="utf-8")
+    Path(updater.latest_update_path).write_text("123", encoding="utf-8")
+    monkeypatch.setattr(updater, "get_remote_index", lambda: index)
 
     assert updater.update() is False
-    assert updater.get_latest_update() == 0
+    assert updater.get_latest_update() == 123
+    assert updater.get_latest_check() > 0
+    assert cached.read_text(encoding="utf-8") == _bundle("cached.example")
 
 
 def test_update_reports_failure_when_every_download_fails(
@@ -209,17 +218,27 @@ def test_update_reports_failure_when_every_download_fails(
     assert updater.get_latest_update() == 0
 
 
-def test_download_iocs_exits_nonzero_when_update_fails(monkeypatch):
+@pytest.mark.parametrize("platform", ["mvt", "android", "ios"])
+def test_download_iocs_exits_nonzero_for_empty_index(
+    updater_and_cache, monkeypatch, platform
+):
     from click.testing import CliRunner
 
-    from mvt import cli as mvt_cli
+    from mvt.android.cli import download_indicators
+    from mvt.cli import download_iocs
+    from mvt.ios.cli import download_iocs as ios_download_iocs
 
-    class FailingUpdates:
-        def update(self):
-            return False
+    commands = {
+        "mvt": download_iocs,
+        "android": download_indicators,
+        "ios": ios_download_iocs,
+    }
+    monkeypatch.setattr(
+        updates.IndicatorsUpdates, "get_remote_index", lambda self: {"indicators": []}
+    )
 
-    monkeypatch.setattr(mvt_cli, "IndicatorsUpdates", FailingUpdates)
-
-    result = CliRunner().invoke(mvt_cli.download_iocs, [])
+    result = CliRunner().invoke(commands[platform], [])
 
     assert result.exit_code == 1
+    assert isinstance(result.exception, SystemExit)
+    assert updater_and_cache[0].get_latest_update() == 0
