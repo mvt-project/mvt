@@ -241,6 +241,10 @@ class Indicators:
                 )
                 return
 
+        self.parse_stix2_bundle(data, file_path)
+
+    def parse_stix2_bundle(self, data: dict, file_path: str) -> None:
+        """Extract indicators from a decoded bundle using file_path as its source."""
         malware = {}
         indicators = []
         relationships = []

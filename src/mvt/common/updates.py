@@ -25,7 +25,7 @@ from .cli_plugins import (
     NEUTRAL_CLI_PLUGIN_GROUP,
 )
 from .config import settings
-from .indicators import MVT_DATA_FOLDER, MVT_INDICATORS_FOLDER
+from .indicators import MVT_DATA_FOLDER, MVT_INDICATORS_FOLDER, Indicators
 from .module_loader import MODULES_ENTRY_POINT_GROUP, distribution_direct_url
 from .version import MVT_VERSION
 
@@ -544,6 +544,35 @@ class IndicatorsUpdates:
             return info.st_dev, info.st_ino
         return None
 
+    @staticmethod
+    def _validate_download(data: bytes, path: str) -> None:
+        """Reject responses that cannot provide usable indicators to MVT."""
+        bundle = json.loads(data.decode("utf-8"))
+        if not isinstance(bundle, dict) or bundle.get("type") != "bundle":
+            raise ValueError("expected a STIX bundle")
+        objects = bundle.get("objects")
+        if not isinstance(objects, list):
+            raise ValueError("expected a list of STIX objects")
+        for obj in objects:
+            if not isinstance(obj, dict) or not all(
+                isinstance(obj.get(key), str) and obj[key].strip()
+                for key in ("type", "id")
+            ):
+                raise ValueError("missing STIX object type or ID")
+            if obj["type"] == "indicator":
+                pattern = obj.get("pattern")
+                # MVT extracts a single equality with a quoted string value.
+                if not isinstance(pattern, str) or not re.fullmatch(
+                    r"\[[^=]+=[ \t]*'[^']+'\s*\]", pattern
+                ):
+                    raise ValueError("invalid indicator pattern")
+
+        # Use the same parser as a scan, without adding anything to the user's IOCs.
+        parsed = Indicators()
+        parsed.parse_stix2_bundle(bundle, path)
+        if not parsed.total_ioc_count:
+            raise ValueError("no supported indicators")
+
     def download_remote_ioc(self, ioc_url: str) -> Optional[str]:
         try:
             res = requests.get(ioc_url, timeout=15)
@@ -561,8 +590,14 @@ class IndicatorsUpdates:
 
         ioc_path = os.path.join(MVT_INDICATORS_FOLDER, self._ioc_file_name(ioc_url))
 
-        with open(ioc_path, "w", encoding="utf-8") as handle:
-            handle.write(res.text)
+        try:
+            self._validate_download(res.content, ioc_path)
+        except (ValueError, KeyError, TypeError, AttributeError, RecursionError) as exc:
+            log.error("Invalid STIX indicators from %s: %s", ioc_url, exc)
+            return None
+
+        # Only open the cached file after the entire response has been validated.
+        Path(ioc_path).write_bytes(res.content)
 
         return ioc_path
 

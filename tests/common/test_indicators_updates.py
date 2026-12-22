@@ -23,20 +23,88 @@ def _mock_downloads(monkeypatch, updater, responses):
         "get_remote_index",
         lambda: {"indicators": [{"download_url": url} for url in responses]},
     )
+    for response in responses.values():
+        response.content = response.text.encode("utf-8")
     monkeypatch.setattr(updates.requests, "get", lambda url, *, timeout: responses[url])
 
 
 def _bundle(domain):
     return json.dumps(
         {
+            "type": "bundle",
+            "id": "bundle--test",
             "objects": [
                 {
                     "type": "indicator",
                     "id": "indicator--test",
                     "pattern": f"[domain-name:value = '{domain}']",
                 }
-            ]
+            ],
         }
+    )
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        b"",
+        b"<html>Service unavailable</html>",
+        b'{"type": "bundle",',
+        b"\xff",
+        b"[]",
+        b'{"objects": []}',
+        b'{"type": "bundle", "objects": []}',
+        b'{"type": "bundle", "objects": [null]}',
+        b'{"type": "bundle", "objects": [{"type":"indicator","id":"i"}]}',
+        _bundle("example.org").replace("domain-name:value", "unknown:value").encode(),
+        _bundle("example.org").replace("=", "LIKE").encode(),
+        _bundle("").encode(),
+        _bundle("example.org").replace("'example.org'", "example.org").encode(),
+    ],
+)
+@pytest.mark.parametrize("cached", [False, True])
+def test_invalid_download_leaves_cache_untouched(
+    updater_and_cache, monkeypatch, content, cached
+):
+    updater, cache = updater_and_cache
+    path = cache / "tools.example_iocs.stix2"
+    previous = _bundle("cached.example").encode()
+    if cached:
+        path.write_bytes(previous)
+    response = SimpleNamespace(status_code=200, content=content)
+    monkeypatch.setattr(updates.requests, "get", lambda url, *, timeout: response)
+
+    assert updater.download_remote_ioc("https://tools.example/iocs.stix2") is None
+    if cached:
+        assert path.read_bytes() == previous
+    else:
+        assert not path.exists()
+
+
+def test_invalid_feed_does_not_prevent_other_downloads(updater_and_cache, monkeypatch):
+    updater, cache = updater_and_cache
+    legacy = cache / "ools.example_iocs.stix2"
+    previous = _bundle("cached.example")
+    legacy.write_text(previous, encoding="utf-8")
+    _mock_downloads(
+        monkeypatch,
+        updater,
+        {
+            "https://tools.example/iocs.stix2": SimpleNamespace(
+                status_code=200, text="{}"
+            ),
+            "https://good.example/iocs.stix2": SimpleNamespace(
+                status_code=200, text=_bundle("new.example")
+            ),
+        },
+    )
+
+    updater.update()
+
+    assert legacy.read_text(encoding="utf-8") == previous
+    assert not (cache / "tools.example_iocs.stix2").exists()
+    assert (cache / "good.example_iocs.stix2").read_text(encoding="utf-8") == _bundle(
+        "new.example"
     )
 
 
@@ -73,7 +141,7 @@ def test_refresh_retires_legacy_download(scheme, updater_and_cache, monkeypatch)
 @pytest.mark.parametrize(
     ("other_host", "status_code", "expected_legacy"),
     [
-        ("ools.example", 200, "other feed"),
+        ("ools.example", 200, _bundle("other.example")),
         ("ools.example", 503, "cached feed"),
         ("stools.example", 503, "cached feed"),
         ("stools.example", 200, None),
@@ -90,10 +158,10 @@ def test_refresh_handles_legacy_filename_collisions(
         updater,
         {
             "https://tools.example/iocs.stix2": SimpleNamespace(
-                status_code=200, text="refreshed feed"
+                status_code=200, text=_bundle("refreshed.example")
             ),
             f"https://{other_host}/iocs.stix2": SimpleNamespace(
-                status_code=status_code, text="other feed"
+                status_code=status_code, text=_bundle("other.example")
             ),
         },
     )
@@ -101,7 +169,7 @@ def test_refresh_handles_legacy_filename_collisions(
     updater.update()
 
     assert (cache / "tools.example_iocs.stix2").read_text(encoding="utf-8") == (
-        "refreshed feed"
+        _bundle("refreshed.example")
     )
     if expected_legacy is None:
         assert not legacy.exists()
