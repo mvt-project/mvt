@@ -159,6 +159,35 @@ class TestCheckAndroidqfCommand:
             "adb_host_public_key": "QUJDRA== acquisition@host\n"
         }
 
+    @pytest.mark.parametrize("member", ["acquisition.json", "adb_host_key.pub"])
+    @pytest.mark.parametrize("compression", [zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED])
+    def test_corrupt_context_member(self, tmp_path, caplog, member, compression):
+        path = tmp_path / "acquisition.zip"
+        with zipfile.ZipFile(path, "w", compression=compression) as archive:
+            archive.writestr("acquisition.json", b'{"started":"2026-01-01T00:00:00Z"}')
+            archive.writestr("adb_host_key.pub", b"host key")
+            info = archive.getinfo(member)
+
+        # These ASCII names have no extra fields after the local ZIP header.
+        offset = info.header_offset + 30 + len(member)
+        data = bytearray(path.read_bytes())
+        if compression == zipfile.ZIP_DEFLATED:
+            data[offset] |= 0x06  # Reserved DEFLATE block type.
+        else:
+            data[offset] ^= 0x01  # Break the CRC.
+        path.write_bytes(data)
+
+        command = CmdAndroidCheckAndroidQF(target_path=str(path))
+        command.init()
+
+        assert member in caplog.text
+        context = command.module_options["androidqf_acquisition"]
+        if member == "acquisition.json":
+            assert context == {"adb_host_public_key": "host key"}
+        else:
+            assert context["started"] == "2026-01-01T00:00:00Z"
+            assert context["adb_host_public_key"] is None
+
     def test_check_encrypted_backup_prompt_valid(self, mocker):
         """Prompt for password on CLI"""
         prompt_mock = mocker.patch(
