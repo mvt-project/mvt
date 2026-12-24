@@ -119,7 +119,9 @@ class Applications(IOSExtraction):
                 entry["com.apple.iTunesStore.downloadInfo"]["purchaseDate"],
                 "%Y-%m-%dT%H:%M:%SZ",
             )
-            timestamp_utc = timestamp.astimezone(timezone.utc)
+            # The date is already in UTC, but strptime() returns it without a
+            # timezone and astimezone() would treat it as local time.
+            timestamp_utc = timestamp.replace(tzinfo=timezone.utc)
             entry["isodate"] = convert_datetime_to_iso(timestamp_utc)
 
     def _parse_itunes_metadata(self, plist_path: str) -> None:
