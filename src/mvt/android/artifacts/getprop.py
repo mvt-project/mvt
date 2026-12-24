@@ -66,13 +66,8 @@ class GetProp(AndroidArtifact):
             return []
         return [item.strip() for item in value.split(",") if item.strip()]
 
-    def is_wear_os(self) -> bool:
-        """Check whether the device is a Wear OS watch.
-
-        Wear OS devices declare the "watch" form factor in
-        ro.build.characteristics, the same property Android uses for other
-        form factors such as "tv" or "automotive".
-        """
+    def is_watch(self) -> bool:
+        """Check whether the device declares the Android watch form factor."""
         return "watch" in self.get_device_characteristics()
 
     def check_indicators(self) -> None:
