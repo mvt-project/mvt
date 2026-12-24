@@ -54,31 +54,44 @@ class AQFPackages(AndroidQFModule):
 
     def check_indicators(self) -> None:
         for result in self.results:
+            installed = result.get("installed")
+            if installed is True:
+                package_state = "an installed package"
+            elif installed is False:
+                package_state = "a package record (not installed)"
+            else:
+                package_state = "a package record (installation state unknown)"
+
             if result["name"] in ROOT_PACKAGES:
-                self.alertstore.medium(
-                    f'Found an installed package related to rooting/jailbreaking: "{result["name"]}"',
+                alert = (
+                    self.alertstore.low
+                    if installed is False
+                    else self.alertstore.medium
+                )
+                alert(
+                    f'Found {package_state} related to rooting/jailbreaking: "{result["name"]}"',
                     "",
                     result,
                 )
                 self._check_exact_indicators(result)
                 continue
 
-            # Detections for apps installed via unusual methods.
+            # Detections based on unusual installer metadata.
             if result["installer"] in THIRD_PARTY_STORE_INSTALLERS:
                 self.alertstore.info(
-                    f'Found a package installed via a third party store (installer="{result["installer"]}"): "{result["name"]}"',
+                    f'Found {package_state} with a third-party store installer (installer="{result["installer"]}"): "{result["name"]}"',
                     "",
                     result,
                 )
             elif result["installer"] in BROWSER_INSTALLERS:
                 self.alertstore.medium(
-                    f'Found a package installed via a browser (installer="{result["installer"]}"): "{result["name"]}"',
+                    f'Found {package_state} with the Android package installer (installer="{result["installer"]}"): "{result["name"]}"',
                     "",
                     result,
                 )
             elif result["installer"] == "null" and result["system"] is False:
                 self.alertstore.medium(
-                    f'Found a non-system package installed via adb or another method: "{result["name"]}"',
+                    f'Found {package_state} for a non-system app with no recorded installer (possible adb or another method): "{result["name"]}"',
                     "",
                     result,
                 )
