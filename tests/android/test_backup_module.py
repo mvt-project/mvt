@@ -47,6 +47,22 @@ class TestBackupModule:
             },
         ]
 
+    def test_check_stored_messages(self, tmp_path, indicators_factory):
+        messages = [
+            {
+                "body": "See https://suspicious.example.org/",
+                "links": ["https://suspicious.example.org/"],
+            }
+        ]
+        json_path = tmp_path / "sms.json"
+        json_path.write_text(json.dumps(messages))
+
+        mod = SMS.from_json(str(json_path), log=logging.getLogger(__name__))
+        mod.indicators = indicators_factory(domains=["suspicious.example.org"])
+        mod.check_indicators()
+
+        assert [alert.event for alert in mod.alertstore.alerts] == messages
+
     @pytest.mark.parametrize("message_type", ["sms", "mms"])
     @pytest.mark.parametrize("with_indicators", [False, True])
     def test_blank_message_backup(
