@@ -10,8 +10,6 @@ from base64 import b64decode
 
 import pytest
 
-import pytest
-
 from mvt.common.alerts import AlertLevel
 from mvt.common.indicators import Indicators
 from mvt.common.module import run_module
