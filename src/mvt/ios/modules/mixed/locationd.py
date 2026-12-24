@@ -79,13 +79,16 @@ class LocationdClients(IOSExtraction):
             return
 
         for result in self.results:
-            event_time = next(
+            # An IOC match applies to the client, not to one of its dates, and the
+            # order of self.timestamps is not chronological. Use the latest date
+            # to place the alert at the last recorded location activity.
+            event_time = max(
                 (
                     result[timestamp]
                     for timestamp in self.timestamps
                     if result.get(timestamp)
                 ),
-                "",
+                default="",
             )
             parts = result["package"].split("/")
             proc_name = parts[len(parts) - 1]

@@ -28,6 +28,11 @@ class DumpsysPackagesArtifact(AndroidArtifact):
         alerted_root_packages = set()
         for result in self.results:
             package_name = result["package_name"]
+            # lastUpdateTime is when Android recorded the install or last update.
+            # timeStamp is the modification time of the APK, so it is only a
+            # fallback. firstInstallTime is set per user and can be years older
+            # than the installed version, so it is not used.
+            event_time = result.get("last_update_time") or result.get("timestamp") or ""
             if (
                 package_name in ROOT_PACKAGES
                 and package_name not in alerted_root_packages
@@ -35,7 +40,7 @@ class DumpsysPackagesArtifact(AndroidArtifact):
                 alerted_root_packages.add(package_name)
                 self.alertstore.medium(
                     f'Found an installed package related to rooting/jailbreaking: "{package_name}"',
-                    result.get("timestamp") or "",
+                    event_time,
                     result,
                 )
             if not self.indicators:
@@ -44,7 +49,7 @@ class DumpsysPackagesArtifact(AndroidArtifact):
             if ioc_match:
                 self.alertstore.critical(
                     ioc_match.message,
-                    result.get("timestamp") or "",
+                    event_time,
                     result,
                     matched_indicator=ioc_match.ioc,
                 )

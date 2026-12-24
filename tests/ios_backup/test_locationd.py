@@ -49,6 +49,22 @@ class TestLocationdClientsModule:
 
         assert [alert.event_time for alert in m.alertstore.alerts] == [EVENT_TIME]
 
+    def test_alert_uses_latest_date(self, indicators_factory):
+        m = LocationdClients()
+        m.indicators = indicators_factory(processes=["implant"])
+        m.results = [
+            {
+                "package": "/private/var/tmp/implant",
+                "ConsumptionPeriodBegin": "2020-01-01 00:00:00.000000",
+                "LocationTimeStopped": EVENT_TIME,
+                "BeaconRegionTimeStopped": "2020-06-01 00:00:00.000000",
+            }
+        ]
+
+        m.check_indicators()
+
+        assert [alert.event_time for alert in m.alertstore.alerts] == [EVENT_TIME]
+
     def test_alert_without_any_date(self, indicators_factory):
         m = LocationdClients()
         m.indicators = indicators_factory(processes=["implant"])
