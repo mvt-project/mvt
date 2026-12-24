@@ -63,14 +63,14 @@ class TestAndroidqfPackages:
         assert len(whatsapp_detected) == 1
         assert adb_message in whatsapp_detected[0].message
 
-        browser_message = 'with a browser installer (installer="com.google.android.packageinstaller"): '
+        package_installer_message = 'with the Android package installer (installer="com.google.android.packageinstaller"): '
         revanced_detected = [
             alert
             for alert in module.alertstore.alerts
             if alert.event["name"] == "app.revanced.manager.flutter"
         ]
         assert len(revanced_detected) == 1
-        assert browser_message in revanced_detected[0].message
+        assert package_installer_message in revanced_detected[0].message
 
         third_party_message = (
             'with a third-party store installer (installer="org.fdroid.fdroid")'
@@ -236,7 +236,12 @@ def test_check_androidqf_rejects_negative_virustotal_delay(data_path):
     "installer, expected_route, expected_level",
     [
         ("org.fdroid.fdroid", "third-party store installer", AlertLevel.INFORMATIONAL),
-        ("com.google.android.packageinstaller", "browser installer", AlertLevel.MEDIUM),
+        (
+            "com.google.android.packageinstaller",
+            "Android package installer",
+            AlertLevel.MEDIUM,
+        ),
+        ("com.android.packageinstaller", "Android package installer", AlertLevel.MEDIUM),
         (
             "null",
             "no recorded installer (possible adb or another method)",
