@@ -68,12 +68,21 @@ class Calendar(IOSExtraction):
 
     def check_indicators(self) -> None:
         for result in self.results:
+            # The start date is set by whoever sent the invitation, and known
+            # exploits used backdated events. Prefer the dates recorded when the
+            # event was created or changed to place the alert in time.
+            event_time = (
+                result.get("creation_date")
+                or result.get("last_modified")
+                or result.get("start_date")
+                or ""
+            )
             if result["participant_email"] and self.indicators:
                 ioc_match = self.indicators.check_email(result["participant_email"])
                 if ioc_match:
                     self.alertstore.critical(
                         ioc_match.message,
-                        result.get("start_date") or "",
+                        event_time,
                         result,
                         matched_indicator=ioc_match.ioc,
                     )
@@ -83,7 +92,7 @@ class Calendar(IOSExtraction):
             if result["summary"] == "Meeting" and result["description"] == "Notes":
                 self.alertstore.high(
                     f"Potential Quadream exploit event identified: {result['uuid']}",
-                    result.get("start_date") or "",
+                    event_time,
                     result,
                 )
 
