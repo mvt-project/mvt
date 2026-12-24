@@ -161,8 +161,10 @@ that package in `pyproject.toml` and imports them the same way. `init()`,
 `module_init(module)` and `finish()` are optional hooks. `run()` calls them
 before the run, before each module and after the run.
 
-Wrap the command in a Click command with an `--output` option. Run it, then
-print the alert summary:
+Wrap the command in a Click command with an `--output` option. `run()` replaces
+the output of an earlier run without asking, so call `confirm_overwrite()` first
+and add an `--overwrite` option to skip its question. Run the command, then print
+the alert summary:
 
 ```python
 import click
@@ -170,9 +172,14 @@ import click
 
 @click.command("check-apks")
 @click.option("--output", "-o", type=click.Path(exists=False))
+@click.option("--overwrite", is_flag=True)
 @click.argument("TARGET_PATH", type=click.Path(exists=True))
-def cli(output, target_path):
+@click.pass_context
+def cli(ctx, output, overwrite, target_path):
     cmd = CmdCheckAPKs(target_path=target_path, results_path=output)
+    if not cmd.confirm_overwrite(overwrite):
+        ctx.exit(1)
+
     log.info("Checking APK files at path: %s", target_path)
     cmd.run()
     cmd.show_alerts_brief()

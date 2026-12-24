@@ -31,6 +31,7 @@ from mvt.common.help import (
     HELP_MSG_EXTRACT_KEY,
     HELP_MSG_IOC,
     HELP_MSG_OUTPUT,
+    HELP_MSG_OVERWRITE,
     HELP_MSG_FAST,
     HELP_MSG_LIST_MODULES,
     HELP_MSG_LOAD_MODULE,
@@ -267,6 +268,7 @@ def extract_key(password, key_file, backup_path):
     help=HELP_MSG_IOC,
 )
 @click.option("--output", "-o", type=click.Path(exists=False), help=HELP_MSG_OUTPUT)
+@click.option("--overwrite", is_flag=True, help=HELP_MSG_OVERWRITE)
 @click.option("--fast", "-f", is_flag=True, help=HELP_MSG_FAST)
 @click.option("--list-modules", "-l", is_flag=True, help=HELP_MSG_LIST_MODULES)
 @click.option("--module", "-m", help=HELP_MSG_MODULE)
@@ -287,6 +289,7 @@ def check_backup(
     ctx,
     iocs,
     output,
+    overwrite,
     fast,
     list_modules,
     module,
@@ -320,6 +323,9 @@ def check_backup(
     if not cmd.resolve_backup_path():
         ctx.exit(1)
 
+    if not cmd.confirm_overwrite(overwrite):
+        ctx.exit(1)
+
     cmd.run()
     cmd.show_alerts_brief()
     cmd.show_support_message()
@@ -338,6 +344,7 @@ def check_backup(
     help=HELP_MSG_IOC,
 )
 @click.option("--output", "-o", type=click.Path(exists=False), help=HELP_MSG_OUTPUT)
+@click.option("--overwrite", is_flag=True, help=HELP_MSG_OVERWRITE)
 @click.option("--fast", "-f", is_flag=True, help=HELP_MSG_FAST)
 @click.option("--list-modules", "-l", is_flag=True, help=HELP_MSG_LIST_MODULES)
 @click.option("--module", "-m", help=HELP_MSG_MODULE)
@@ -358,6 +365,7 @@ def check_fs(
     ctx,
     iocs,
     output,
+    overwrite,
     fast,
     list_modules,
     module,
@@ -388,6 +396,9 @@ def check_fs(
         cmd.list_modules()
         return
 
+    if not cmd.confirm_overwrite(overwrite):
+        ctx.exit(1)
+
     cmd.run()
     cmd.show_alerts_brief()
     cmd.show_support_message()
@@ -410,6 +421,7 @@ def check_fs(
     help=HELP_MSG_IOC,
 )
 @click.option("--output", "-o", type=click.Path(exists=False), help=HELP_MSG_OUTPUT)
+@click.option("--overwrite", is_flag=True, help=HELP_MSG_OVERWRITE)
 @click.option("--list-modules", "-l", is_flag=True, help=HELP_MSG_LIST_MODULES)
 @click.option("--module", "-m", help=HELP_MSG_MODULE)
 @click.option(
@@ -429,6 +441,7 @@ def check_sysdiagnose(
     ctx,
     iocs,
     output,
+    overwrite,
     list_modules,
     module,
     load_module,
@@ -464,6 +477,9 @@ def check_sysdiagnose(
     if list_modules:
         cmd.list_modules()
         return
+
+    if not cmd.confirm_overwrite(overwrite):
+        ctx.exit(1)
 
     cmd.run()
     cmd.show_alerts_brief()

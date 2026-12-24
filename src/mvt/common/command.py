@@ -13,6 +13,7 @@ from heapq import heappop, heappush
 from pathlib import Path
 from typing import Any, Optional
 
+import click
 from rich.console import Console
 from rich.panel import Panel
 from rich.text import Text
@@ -182,6 +183,39 @@ class Command:
             for name in (COMMAND_LOG, *SUMMARY_FILES)
         }
         return {name: path for name, path in paths.items() if path.exists()}
+
+    def confirm_overwrite(self, overwrite: bool = False) -> bool:
+        """Ask before a run replaces the output of an earlier one.
+
+        This is for the CLI to call before run(), which never asks. Returns
+        False if the output folder has to be left as it is.
+
+        :param overwrite: The analyst already agreed, so do not ask
+        """
+        # Asking makes no sense for a folder which run() rejects anyway.
+        self._validate_storage([])
+
+        if overwrite or not self._previous_files():
+            return True
+
+        if self.module_options.get("interactive", True):
+            try:
+                if click.confirm(
+                    f"The output folder {self.results_path} already contains the "
+                    "output of an earlier run. Overwriting it also deletes results "
+                    "which this run does not produce again. Overwrite it?"
+                ):
+                    return True
+            except click.Abort:
+                # Interrupted, or there is no terminal to answer from.
+                click.echo()
+
+        self.log.error(
+            "The output folder %s was left as it is. Choose another folder, or "
+            "pass --overwrite to overwrite it without being asked.",
+            self.results_path,
+        )
+        return False
 
     def _setup_logging(self):
         if not self.results_path:

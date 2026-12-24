@@ -73,6 +73,7 @@ mvt-android check-intrusion-logs --output /path/to/results/ /path/to/intrusion-l
 | --- | --- |
 | `-i, --iocs PATH` | Path to a STIX2 indicator file. May be passed multiple times. |
 | `-o, --output PATH` | Directory where JSON results and the timeline CSV will be written. |
+| `--overwrite` | Overwrites the output of an earlier run in that directory without asking. |
 | `-l, --list-modules` | Lists the available intrusion-log modules and exits. |
 | `-m, --module NAME` | Limits analysis to a single module (e.g. `DnsEvent`). |
 | `-t, --timezone TZ` | IANA timezone name for the device (e.g. `Europe/Paris`). When set, event timestamps are converted to the device's local time instead of UTC. |
