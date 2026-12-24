@@ -104,3 +104,38 @@ def test_known_uuid_keeps_critical_alert_precedence(indicators_factory):
 
     assert len(module.alertstore.alerts) == 1
     assert module.alertstore.alerts[0].level == AlertLevel.CRITICAL
+
+
+@pytest.mark.parametrize(
+    ("identifier", "expected_name"),
+    [
+        ({"PayloadIdentifier": "org.example.profile"}, "org.example.profile"),
+        ({}, "unnamed"),
+    ],
+)
+@pytest.mark.parametrize("known_uuid", [False, True])
+def test_profile_without_display_name_is_reported(
+    indicators_factory, identifier, expected_name, known_uuid
+):
+    nameless = _profile_record(
+        PayloadContent=[{"PayloadType": "com.apple.notificationsettings"}],
+        **identifier,
+    )
+    del nameless["plist"]["PayloadDisplayName"]
+    following = _profile_record(
+        PayloadUUID="following",
+        PayloadContent=[{"PayloadType": "com.apple.notificationsettings"}],
+    )
+    module = ConfigurationProfiles(results=[nameless, following])
+    module.indicators = indicators_factory()
+    if known_uuid:
+        module.indicators.ioc_collections[0]["ios_profile_ids"].append(PROFILE_UUID)
+
+    module.check_indicators()
+
+    # The profile is reported and does not stop the check of the next one.
+    assert [alert.event for alert in module.alertstore.alerts] == [nameless, following]
+    assert module.alertstore.alerts[0].level == (
+        AlertLevel.CRITICAL if known_uuid else AlertLevel.MEDIUM
+    )
+    assert f'"{expected_name}"' in module.alertstore.alerts[0].message
