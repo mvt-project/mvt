@@ -246,7 +246,7 @@ def parse_sms_file(data):
         entry["direction"] = "sent" if int(entry["date_sent"]) else "received"
 
         # Extract links from the body
-        if message_links or entry["body"].strip() == "":
+        if message_links or (body or "").strip() == "":
             entry["links"] = message_links
         res.append(entry)
 
