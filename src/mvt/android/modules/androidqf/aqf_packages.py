@@ -85,7 +85,7 @@ class AQFPackages(AndroidQFModule):
                 )
             elif result["installer"] in BROWSER_INSTALLERS:
                 self.alertstore.medium(
-                    f'Found {package_state} with a browser installer (installer="{result["installer"]}"): "{result["name"]}"',
+                    f'Found {package_state} with the Android package installer (installer="{result["installer"]}"): "{result["name"]}"',
                     "",
                     result,
                 )
