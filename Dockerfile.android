@@ -15,8 +15,7 @@ RUN apk add --no-cache \
   android-tools \
   git \
   libusb \
-  openjdk11-jre-headless \
-  sqlite
+  openjdk11-jre-headless
 
 # Install mvt
 COPY ./ mvt
