@@ -40,7 +40,7 @@ class TestAndroidqfGetpropAnalysis:
         assert len(m.timeline) == 0
         assert len(m.alertstore.alerts) == 0
 
-    def test_wear_os_device_is_reported(self, tmp_path, caplog):
+    def test_watch_is_reported(self, tmp_path, caplog):
         acquisition = tmp_path / "acquisition"
         acquisition.mkdir()
         (acquisition / "getprop.txt").write_text(
@@ -54,9 +54,9 @@ class TestAndroidqfGetpropAnalysis:
         with caplog.at_level(logging.INFO):
             run_module(m)
 
-        assert "Detected a Wear OS device (Pixel Watch 3)" in caplog.text
+        assert "Detected an Android watch (Pixel Watch 3)" in caplog.text
 
-    def test_phone_is_not_reported_as_wear_os(self, tmp_path, caplog):
+    def test_phone_is_not_reported_as_watch(self, tmp_path, caplog):
         acquisition = tmp_path / "acquisition"
         acquisition.mkdir()
         (acquisition / "getprop.txt").write_text(
@@ -70,7 +70,7 @@ class TestAndroidqfGetpropAnalysis:
         with caplog.at_level(logging.INFO):
             run_module(m)
 
-        assert "Wear OS" not in caplog.text
+        assert "Detected an Android watch" not in caplog.text
 
     def test_androidqf_getprop_detection(self, indicator_file):
         data_path = get_android_androidqf()
