@@ -63,6 +63,37 @@ class TestDumpsysPackagesArtifact:
         assert len(dpa.alertstore.alerts) == 0
         dpa.check_indicators()
         assert len(dpa.alertstore.alerts) == 1
+        assert dpa.alertstore.alerts[0].event_time == "2008-12-31 16:00:00"
+
+    def test_root_package_alert_time(self):
+        dpa = DumpsysPackagesArtifact()
+        dpa.parse(
+            """Packages:
+  Package [com.topjohnwu.magisk]:
+    appId=10001
+    timeStamp=2025-01-01 01:02:03
+    lastUpdateTime=2025-01-01 01:02:03
+"""
+        )
+
+        dpa.check_indicators()
+
+        assert [alert.event_time for alert in dpa.alertstore.alerts] == [
+            "2025-01-01 01:02:03"
+        ]
+
+    def test_package_alert_without_any_date(self):
+        dpa = DumpsysPackagesArtifact()
+        dpa.parse(
+            """Packages:
+  Package [com.topjohnwu.magisk]:
+    appId=10001
+"""
+        )
+
+        dpa.check_indicators()
+
+        assert [alert.event_time for alert in dpa.alertstore.alerts] == [""]
 
     def test_hidden_packages_and_per_user_state(self):
         dpa = DumpsysPackagesArtifact()
