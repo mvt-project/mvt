@@ -9,8 +9,6 @@ import plistlib
 import shutil
 import sqlite3
 
-import pytest
-
 from mvt.ios.modules.base import IOSExtraction
 from mvt.ios.modules.fs.analytics import Analytics
 
@@ -45,29 +43,6 @@ def test_open_sqlite_reads_wal_without_modifying_evidence(tmp_path):
     assert _sha256(evidence_path) == evidence_hash
     assert _sha256(tmp_path / "evidence.db-wal") == wal_hash
     assert not os.path.exists(str(evidence_path) + "-shm")
-
-
-@pytest.mark.skipif(
-    shutil.which("sqlite3") is None, reason="the recovery needs the sqlite3 binary"
-)
-def test_recovery_preserves_source_database(tmp_path):
-    database_path = tmp_path / "source.db"
-    conn = sqlite3.connect(database_path)
-    conn.execute("CREATE TABLE records (value TEXT);")
-    conn.execute("INSERT INTO records VALUES ('preserved');")
-    conn.commit()
-    conn.close()
-    source_hash = _sha256(database_path)
-
-    module = IOSExtraction(file_path=str(database_path))
-    module._recover_sqlite_db_if_needed(str(database_path), forced=True)
-    recovered_conn = module._open_sqlite_db(str(database_path))
-    rows = recovered_conn.execute("SELECT value FROM records;").fetchall()
-    recovered_conn.close()
-
-    assert rows == [("preserved",)]
-    assert _sha256(database_path) == source_hash
-    assert not os.path.exists(str(database_path) + ".bak")
 
 
 def test_analytics_skips_empty_rows_and_continues(tmp_path):

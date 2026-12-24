@@ -261,7 +261,7 @@ def parse_sms_file(data):
         entry["direction"] = directions.get(str(message_type), "unknown")
 
         # Extract links from the body
-        if message_links or entry["body"].strip() == "":
+        if message_links or (body or "").strip() == "":
             entry["links"] = message_links
         res.append(entry)
 

@@ -186,3 +186,21 @@ class TestBackupParsing:
         assert message["direction"] == direction
         assert message["date_sent"] == date_sent
         assert message.get("msg_box") == message_box
+
+    def test_parse_sms_without_body(self):
+        # The telephony backup agent skips NULL columns, so an SMS with a
+        # NULL body has no "body" key at all.
+        messages = [
+            {"body": "see https://example.org/a", "date": "1735689600000"},
+            {"date": "1735689601000"},
+            {"body": "see https://example.org/b", "date": "1735689602000"},
+        ]
+        for message in messages:
+            message["date_sent"] = "0"
+
+        sms = parse_sms_file(zlib.compress(json.dumps(messages).encode()))
+
+        assert len(sms) == 3
+        assert sms[0]["links"] == ["https://example.org/a"]
+        assert sms[1]["links"] is None
+        assert sms[2]["links"] == ["https://example.org/b"]

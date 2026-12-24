@@ -3,6 +3,7 @@
 # Use of this software is governed by the MVT License 1.1 that can be found at
 #   https://license.mvt.re/1.1/
 
+import csv
 import json
 import logging
 import os
@@ -24,7 +25,71 @@ from .utils import get_artifact_folder
 TEST_BACKUP_PASSWORD = "123456"
 
 
+@pytest.mark.parametrize(
+    "layout", ["directory", "", "./", "acquisition/", "outer/acquisition/"]
+)
+def test_androidqf_property_detection_across_layouts(
+    tmp_path, indicators_factory, monkeypatch, layout
+):
+    monkeypatch.setattr(settings, "NETWORK_ACCESS_ALLOWED", False)
+    content = (
+        "[persist.sys.timezone]: [Europe/Berlin]\n"
+        "[test.suspicious.property]: [enabled]\n"
+    )
+    if layout == "directory":
+        target = tmp_path / "acquisition"
+        target.mkdir()
+        (target / "getprop.txt").write_text(content)
+    else:
+        target = tmp_path / "acquisition.zip"
+        with zipfile.ZipFile(target, "w") as archive:
+            archive.writestr(layout + "getprop.txt", content)
+
+    command = CmdAndroidCheckAndroidQF(
+        target_path=str(target),
+        module_name="AQFGetProp",
+        iocs=indicators_factory(android_property_names=["test.suspicious.property"]),
+    )
+    command.run()
+
+    assert len(command.executed) == 1
+    module = command.executed[0]
+    assert module.results == [
+        {"name": "persist.sys.timezone", "value": "Europe/Berlin"},
+        {"name": "test.suspicious.property", "value": "enabled"},
+    ]
+    assert module._get_device_timezone() == "Europe/Berlin"
+    assert len(command.alertstore.alerts) == 1
+    assert command.alertstore.alerts[0].event == module.results[1]
+
+
 class TestCheckAndroidqfCommand:
+    @pytest.mark.parametrize("use_zip", [False, True], ids=["folder", "zip"])
+    def test_androidqf_process_list_and_log_files(self, tmp_path, use_zip):
+        archive_path = tmp_path / "acquisition.zip"
+        with zipfile.ZipFile(archive_path, "w") as archive:
+            archive.writestr("processes.txt", "USER PID NAME\nroot 1 init\n")
+            archive.writestr("logs/proc/kmsg", "")
+            archive.writestr("logs/data/anr/", "")
+            target = archive_path if use_zip else tmp_path / "acquisition"
+            if not use_zip:
+                archive.extractall(target)
+
+        command = CmdAndroidCheckAndroidQF(
+            target_path=str(target),
+            disable_version_check=True,
+            disable_indicator_check=True,
+        )
+        command.run()
+
+        records = {type(module).__name__: module.results for module in command.executed}
+        assert records["AQFProcesses"] == [
+            {"user": "root", "pid": 1, "command": "init"}
+        ]
+        timestamps = records["AQFLogTimestamps"]
+        assert len(timestamps) == 1
+        assert timestamps[0]["path"].replace("\\", "/").endswith("logs/proc/kmsg")
+
     def test_log_timestamps_module_is_registered(self):
         assert AQFLogTimestamps in ANDROIDQF_MODULES
 
@@ -115,6 +180,35 @@ class TestCheckAndroidqfCommand:
             "adb_host_public_key": "QUJDRA== acquisition@host\n"
         }
 
+    @pytest.mark.parametrize("member", ["acquisition.json", "adb_host_key.pub"])
+    @pytest.mark.parametrize("compression", [zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED])
+    def test_corrupt_context_member(self, tmp_path, caplog, member, compression):
+        path = tmp_path / "acquisition.zip"
+        with zipfile.ZipFile(path, "w", compression=compression) as archive:
+            archive.writestr("acquisition.json", b'{"started":"2026-01-01T00:00:00Z"}')
+            archive.writestr("adb_host_key.pub", b"host key")
+            info = archive.getinfo(member)
+
+        # These ASCII names have no extra fields after the local ZIP header.
+        offset = info.header_offset + 30 + len(member)
+        data = bytearray(path.read_bytes())
+        if compression == zipfile.ZIP_DEFLATED:
+            data[offset] |= 0x06  # Reserved DEFLATE block type.
+        else:
+            data[offset] ^= 0x01  # Break the CRC.
+        path.write_bytes(data)
+
+        command = CmdAndroidCheckAndroidQF(target_path=str(path))
+        command.init()
+
+        assert member in caplog.text
+        context = command.module_options["androidqf_acquisition"]
+        if member == "acquisition.json":
+            assert context == {"adb_host_public_key": "host key"}
+        else:
+            assert context["started"] == "2026-01-01T00:00:00Z"
+            assert context["adb_host_public_key"] is None
+
     def test_check_encrypted_backup_prompt_valid(self, mocker):
         """Prompt for password on CLI"""
         prompt_mock = mocker.patch(
@@ -202,3 +296,363 @@ class TestCheckAndroidqfCommand:
 
         assert not os.path.exists(escaped_path)
         assert "Skipping unsafe intrusion log archive entry" in caplog.text
+
+
+class TestAndroidQFHashesVerification:
+    @staticmethod
+    def _sha256(data: bytes) -> str:
+        import hashlib
+
+        return hashlib.sha256(data).hexdigest()
+
+    def test_missing_hashes_csv_logs_info_and_continues(self, tmp_path, caplog):
+        data_path = tmp_path / "androidqf"
+        data_path.mkdir()
+        (data_path / "acquisition.json").write_text(
+            json.dumps({"started": "2026-01-01T00:00:00Z"})
+        )
+
+        with caplog.at_level(logging.INFO, logger="mvt.android.cmd_check_androidqf"):
+            command = CmdAndroidCheckAndroidQF(target_path=str(data_path))
+            command.init()
+
+        assert any(
+            "No hashes.csv integrity file found" in rec.getMessage()
+            and rec.levelno == logging.INFO
+            for rec in caplog.records
+        )
+
+    def test_valid_hashes_csv_in_directory_logs_info(self, tmp_path, caplog):
+        data_path = tmp_path / "androidqf"
+        (data_path / "apks").mkdir(parents=True)
+        acq_bytes = b'{"started": "2026-01-01T00:00:00Z"}'
+        apk_bytes = b"sample-apk-content"
+        (data_path / "acquisition.json").write_bytes(acq_bytes)
+        (data_path / "apks" / "app.apk").write_bytes(apk_bytes)
+        (data_path / "hashes.csv").write_text(
+            f"acquisition.json,{self._sha256(acq_bytes)}\n"
+            f"apks/app.apk,{self._sha256(apk_bytes)}\n"
+        )
+
+        with caplog.at_level(logging.INFO, logger="mvt.android.cmd_check_androidqf"):
+            command = CmdAndroidCheckAndroidQF(target_path=str(data_path))
+            command.init()
+
+        assert any(
+            "all 2 entries in hashes.csv verified" in rec.getMessage()
+            and rec.levelno == logging.INFO
+            for rec in caplog.records
+        )
+        assert not any(
+            "AndroidQF integrity check:" in rec.getMessage()
+            and rec.levelno == logging.WARNING
+            for rec in caplog.records
+        )
+
+    def test_valid_hashes_csv_in_zip_logs_info(self, tmp_path, caplog):
+        zip_path = tmp_path / "acq.zip"
+        acq_bytes = b'{"started": "2026-01-01T00:00:00Z"}'
+        log_bytes = b"command output"
+        hashes_csv = (
+            f"acquisition.json,{self._sha256(acq_bytes)}\n"
+            f"command.log,{self._sha256(log_bytes)}\n"
+        )
+        with zipfile.ZipFile(zip_path, "w") as zf:
+            zf.writestr("acquisition.json", acq_bytes)
+            zf.writestr("command.log", log_bytes)
+            zf.writestr("hashes.csv", hashes_csv)
+
+        with caplog.at_level(logging.INFO, logger="mvt.android.cmd_check_androidqf"):
+            command = CmdAndroidCheckAndroidQF(target_path=str(zip_path))
+            command.init()
+
+        assert any(
+            "all 2 entries in hashes.csv verified" in rec.getMessage()
+            and rec.levelno == logging.INFO
+            for rec in caplog.records
+        )
+
+    def test_hashes_csv_reports_mismatch_missing_and_unlisted(self, tmp_path, caplog):
+        zip_path = tmp_path / "tampered.zip"
+        acq_bytes = b'{"started": "2026-01-01T00:00:00Z"}'
+        tampered_bytes = b"modified-data"
+        extra_bytes = b"unlisted-file"
+        hashes_csv = (
+            f"acquisition.json,{self._sha256(acq_bytes)}\n"
+            f"command.log,{self._sha256(b'original-data')}\n"
+            f"missing.txt,{self._sha256(b'missing')}\n"
+        )
+        with zipfile.ZipFile(zip_path, "w") as zf:
+            zf.writestr("acquisition.json", acq_bytes)
+            zf.writestr("command.log", tampered_bytes)
+            zf.writestr("extra.txt", extra_bytes)
+            zf.writestr("hashes.csv", hashes_csv)
+
+        with caplog.at_level(logging.INFO, logger="mvt.android.cmd_check_androidqf"):
+            command = CmdAndroidCheckAndroidQF(target_path=str(zip_path))
+            command.init()
+
+        warnings = [
+            rec.getMessage() for rec in caplog.records if rec.levelno == logging.WARNING
+        ]
+        assert any('SHA-256 mismatch for "command.log"' in msg for msg in warnings)
+        assert any('listed entry "missing.txt" is missing' in msg for msg in warnings)
+        assert any('unlisted entry "extra.txt" found' in msg for msg in warnings)
+        assert not any(
+            "integrity check passed" in rec.getMessage() for rec in caplog.records
+        )
+
+    def _warnings(self, caplog):
+        return [
+            rec.getMessage() for rec in caplog.records if rec.levelno == logging.WARNING
+        ]
+
+    def _passed(self, caplog):
+        return any(
+            "integrity check passed" in rec.getMessage() for rec in caplog.records
+        )
+
+    def test_bad_zip_member_does_not_interrupt_verification(self, tmp_path, caplog):
+        zip_path = tmp_path / "corrupt-member.zip"
+        acq_bytes = b'{"started": "2026-01-01T00:00:00Z"}'
+        log_bytes = b"command output stored without compression"
+        hashes_csv = (
+            f"acquisition.json,{self._sha256(acq_bytes)}\n"
+            f"command.log,{self._sha256(log_bytes)}\n"
+        )
+        with zipfile.ZipFile(zip_path, "w") as zf:
+            zf.writestr("acquisition.json", acq_bytes)
+            zf.writestr(
+                zipfile.ZipInfo("command.log"),
+                log_bytes,
+                compress_type=zipfile.ZIP_STORED,
+            )
+            zf.writestr("hashes.csv", hashes_csv)
+
+        # Corrupt the stored bytes of command.log so its CRC check fails on read.
+        data = bytearray(zip_path.read_bytes())
+        offset = data.index(log_bytes)
+        data[offset] ^= 0xFF
+        zip_path.write_bytes(bytes(data))
+
+        with caplog.at_level(logging.INFO, logger="mvt.android.cmd_check_androidqf"):
+            command = CmdAndroidCheckAndroidQF(target_path=str(zip_path))
+            command.init()
+
+        assert any(
+            'unable to hash "command.log"' in msg and "Bad CRC-32" in msg
+            for msg in self._warnings(caplog)
+        )
+        assert not self._passed(caplog)
+
+    def test_bad_zip_hashes_csv_does_not_interrupt_verification(self, tmp_path, caplog):
+        zip_path = tmp_path / "corrupt-hashes.zip"
+        acq_bytes = b'{"started": "2026-01-01T00:00:00Z"}'
+        hashes_csv = f"acquisition.json,{self._sha256(acq_bytes)}\n".encode()
+        with zipfile.ZipFile(zip_path, "w") as zf:
+            zf.writestr("acquisition.json", acq_bytes)
+            zf.writestr(
+                zipfile.ZipInfo("hashes.csv"),
+                hashes_csv,
+                compress_type=zipfile.ZIP_STORED,
+            )
+
+        data = bytearray(zip_path.read_bytes())
+        offset = data.index(hashes_csv)
+        data[offset] ^= 0xFF
+        zip_path.write_bytes(bytes(data))
+
+        with caplog.at_level(logging.INFO, logger="mvt.android.cmd_check_androidqf"):
+            command = CmdAndroidCheckAndroidQF(target_path=str(zip_path))
+            command.init()
+
+        assert any(
+            "Unable to read AndroidQF hashes.csv" in msg
+            and "Integrity could not be verified" in msg
+            for msg in self._warnings(caplog)
+        )
+        assert not self._passed(caplog)
+
+    def test_csv_error_does_not_interrupt_verification(
+        self, tmp_path, caplog, monkeypatch
+    ):
+        zip_path = tmp_path / "csv-error.zip"
+        acq_bytes = b'{"started": "2026-01-01T00:00:00Z"}'
+        hashes_csv = f"acquisition.json,{self._sha256(acq_bytes)}\n"
+        with zipfile.ZipFile(zip_path, "w") as zf:
+            zf.writestr("acquisition.json", acq_bytes)
+            zf.writestr("hashes.csv", hashes_csv)
+
+        def broken_reader(*args, **kwargs):
+            raise csv.Error("field larger than field limit")
+
+        monkeypatch.setattr("mvt.android.cmd_check_androidqf.csv.reader", broken_reader)
+
+        with caplog.at_level(logging.INFO, logger="mvt.android.cmd_check_androidqf"):
+            command = CmdAndroidCheckAndroidQF(target_path=str(zip_path))
+            command.init()
+
+        assert any(
+            "unable to parse hashes.csv" in msg
+            and "Integrity could not be verified" in msg
+            for msg in self._warnings(caplog)
+        )
+        assert not self._passed(caplog)
+
+    def test_duplicate_manifest_entry_is_reported(self, tmp_path, caplog):
+        zip_path = tmp_path / "dup-manifest.zip"
+        acq_bytes = b'{"started": "2026-01-01T00:00:00Z"}'
+        hashes_csv = (
+            f"acquisition.json,{self._sha256(acq_bytes)}\n"
+            f"acquisition.json,{self._sha256(b'other')}\n"
+        )
+        with zipfile.ZipFile(zip_path, "w") as zf:
+            zf.writestr("acquisition.json", acq_bytes)
+            zf.writestr("hashes.csv", hashes_csv)
+
+        with caplog.at_level(logging.INFO, logger="mvt.android.cmd_check_androidqf"):
+            command = CmdAndroidCheckAndroidQF(target_path=str(zip_path))
+            command.init()
+
+        assert any(
+            'duplicate manifest entry "acquisition.json"' in msg
+            for msg in self._warnings(caplog)
+        )
+        assert not self._passed(caplog)
+
+    def test_duplicate_zip_filename_is_reported(self, tmp_path, caplog):
+        zip_path = tmp_path / "dup-zip.zip"
+        acq_bytes = b'{"started": "2026-01-01T00:00:00Z"}'
+        hashes_csv = f"acquisition.json,{self._sha256(acq_bytes)}\n"
+        with zipfile.ZipFile(zip_path, "w") as zf:
+            zf.writestr("acquisition.json", acq_bytes)
+            zf.writestr("acquisition.json", b"second copy with different content")
+            zf.writestr("hashes.csv", hashes_csv)
+
+        with caplog.at_level(logging.INFO, logger="mvt.android.cmd_check_androidqf"):
+            command = CmdAndroidCheckAndroidQF(target_path=str(zip_path))
+            command.init()
+
+        assert any(
+            'duplicate archive filename "acquisition.json"' in msg
+            for msg in self._warnings(caplog)
+        )
+        assert not self._passed(caplog)
+
+    def test_nested_hashes_csv_with_full_coverage_passes(self, tmp_path, caplog):
+        zip_path = tmp_path / "nested-full.zip"
+        acq_bytes = b'{"started": "2026-01-01T00:00:00Z"}'
+        log_bytes = b"command output"
+        meta_bytes = b"nested metadata"
+        hashes_csv = (
+            f"acquisition.json,{self._sha256(acq_bytes)}\n"
+            f"command.log,{self._sha256(log_bytes)}\n"
+            f"meta/info.txt,{self._sha256(meta_bytes)}\n"
+        )
+        with zipfile.ZipFile(zip_path, "w") as zf:
+            zf.writestr("acquisition.json", acq_bytes)
+            zf.writestr("command.log", log_bytes)
+            zf.writestr("meta/info.txt", meta_bytes)
+            zf.writestr("meta/hashes.csv", hashes_csv)
+
+        with caplog.at_level(logging.INFO, logger="mvt.android.cmd_check_androidqf"):
+            command = CmdAndroidCheckAndroidQF(target_path=str(zip_path))
+            command.init()
+
+        assert any(
+            "all 3 entries in hashes.csv verified" in rec.getMessage()
+            for rec in caplog.records
+        )
+        assert self._passed(caplog)
+
+    def test_nested_hashes_csv_reports_files_outside_its_directory(
+        self, tmp_path, caplog
+    ):
+        zip_path = tmp_path / "nested-partial.zip"
+        meta_bytes = b"nested metadata"
+        outside_bytes = b"stored outside the manifest directory"
+        hashes_csv = f"info.txt,{self._sha256(meta_bytes)}\n"
+        with zipfile.ZipFile(zip_path, "w") as zf:
+            zf.writestr("outside.txt", outside_bytes)
+            zf.writestr("meta/info.txt", meta_bytes)
+            zf.writestr("meta/hashes.csv", hashes_csv)
+
+        with caplog.at_level(logging.INFO, logger="mvt.android.cmd_check_androidqf"):
+            command = CmdAndroidCheckAndroidQF(target_path=str(zip_path))
+            command.init()
+
+        assert any(
+            'unlisted entry "outside.txt" found' in msg
+            for msg in self._warnings(caplog)
+        )
+        assert not self._passed(caplog)
+
+    def test_nested_hashes_csv_in_directory_reports_uncovered_file(
+        self, tmp_path, caplog
+    ):
+        data_path = tmp_path / "androidqf"
+        (data_path / "meta").mkdir(parents=True)
+        meta_bytes = b"nested metadata"
+        outside_bytes = b"stored outside the manifest directory"
+        (data_path / "outside.txt").write_bytes(outside_bytes)
+        (data_path / "meta" / "info.txt").write_bytes(meta_bytes)
+        (data_path / "meta" / "hashes.csv").write_text(
+            f"meta/info.txt,{self._sha256(meta_bytes)}\n"
+        )
+
+        with caplog.at_level(logging.INFO, logger="mvt.android.cmd_check_androidqf"):
+            command = CmdAndroidCheckAndroidQF(target_path=str(data_path))
+            command.init()
+
+        assert any(
+            'unlisted entry "outside.txt" found' in msg
+            for msg in self._warnings(caplog)
+        )
+        assert not self._passed(caplog)
+
+    def test_wrapped_acquisition_folder_still_passes(self, tmp_path, caplog):
+        zip_path = tmp_path / "wrapped.zip"
+        acq_bytes = b'{"started": "2026-01-01T00:00:00Z"}'
+        log_bytes = b"command output"
+        hashes_csv = (
+            f"acquisition.json,{self._sha256(acq_bytes)}\n"
+            f"command.log,{self._sha256(log_bytes)}\n"
+        )
+        with zipfile.ZipFile(zip_path, "w") as zf:
+            zf.writestr("acquisition/acquisition.json", acq_bytes)
+            zf.writestr("acquisition/command.log", log_bytes)
+            zf.writestr("acquisition/hashes.csv", hashes_csv)
+
+        with caplog.at_level(logging.INFO, logger="mvt.android.cmd_check_androidqf"):
+            command = CmdAndroidCheckAndroidQF(target_path=str(zip_path))
+            command.init()
+
+        assert self._passed(caplog)
+
+    @pytest.mark.parametrize("member", ["hashes.csv", "command.log"])
+    def test_corrupt_deflate_stream(self, tmp_path, caplog, member):
+        path = tmp_path / "acquisition.zip"
+        with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr("command.log", b"output")
+            archive.writestr("hashes.csv", f"command.log,{self._sha256(b'output')}\n")
+            info = archive.getinfo(member)
+
+        # Set the reserved DEFLATE block type after the local header and ASCII name.
+        data = bytearray(path.read_bytes())
+        data[info.header_offset + 30 + len(member)] |= 0x06
+        path.write_bytes(data)
+
+        with caplog.at_level(logging.INFO):
+            CmdAndroidCheckAndroidQF(target_path=str(path)).init()
+
+        assert any(member in msg for msg in self._warnings(caplog))
+        assert not self._passed(caplog)
+
+    @pytest.mark.parametrize("manifest", ["", "file,sha256\n"])
+    def test_empty_manifest_cannot_pass(self, tmp_path, caplog, manifest):
+        (tmp_path / "hashes.csv").write_text(manifest)
+        with caplog.at_level(logging.INFO):
+            CmdAndroidCheckAndroidQF(target_path=str(tmp_path)).init()
+
+        assert any("no entries" in msg for msg in self._warnings(caplog))
+        assert not self._passed(caplog)
