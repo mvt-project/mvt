@@ -96,7 +96,15 @@ class TombstoneCrashArtifact(AndroidArtifact):
             return
 
         for result in self.results:
-            ioc_match = self.indicators.check_process(result["process_name"])
+            # process_name is the name of the crashed thread. The process itself
+            # is in binary_path (text) or the first argument of command_line. The
+            # process of an app is named "package" or "package:process".
+            process = result.get("binary_path") or next(
+                iter(result.get("command_line") or []), ""
+            )
+            ioc_match = self.indicators.check_processes(
+                [result["process_name"], process]
+            ) or self.indicators.check_app_id(process.split(":", 1)[0])
             if ioc_match:
                 self.alertstore.critical(
                     ioc_match.message,
@@ -105,18 +113,6 @@ class TombstoneCrashArtifact(AndroidArtifact):
                     matched_indicator=ioc_match.ioc,
                 )
                 continue
-
-            if result.get("command_line", []):
-                command_name = result["command_line"][0].split("/")[-1]
-                ioc_match = self.indicators.check_process(command_name)
-                if ioc_match:
-                    self.alertstore.critical(
-                        ioc_match.message,
-                        result.get("timestamp") or "",
-                        result,
-                        matched_indicator=ioc_match.ioc,
-                    )
-                    continue
 
             SUSPICIOUS_UIDS = [
                 0,  # root
@@ -233,8 +229,10 @@ class TombstoneCrashArtifact(AndroidArtifact):
             # eg. "Process uptime: 40s"
             tombstone[destination_key] = int(value_clean.rstrip("s"))
         elif destination_key == "command_line":
-            # Wrap in list for consistency with protobuf format (repeated string).
-            tombstone[destination_key] = [value_clean]
+            # Split into a list for consistency with protobuf format (repeated
+            # string). debuggerd joins the arguments with spaces, so an argument
+            # that itself contains a space cannot be recovered.
+            tombstone[destination_key] = value_clean.split()
         else:
             tombstone[destination_key] = value_clean
         return True

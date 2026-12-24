@@ -4,7 +4,7 @@
 #   https://license.mvt.re/1.1/
 
 import logging
-from typing import Any, Optional
+from typing import Optional
 
 from mvt.android.modules.backup.base import BackupModule
 from mvt.android.parsers.backup import parse_sms_file
@@ -30,7 +30,6 @@ class SMS(BackupModule):
             log=log,
             results=results,
         )
-        self.results: list[dict[str, Any]] = []
 
     def check_indicators(self) -> None:
         if not self.indicators:
@@ -62,7 +61,7 @@ class SMS(BackupModule):
 
     def collect_url_results(self) -> None:
         for message in self.results:
-            for url in message.get("links", []):
+            for url in message.get("links") or []:
                 self.add_url_result(url, message.get("isodate"), "sms")
 
     def run(self) -> None:

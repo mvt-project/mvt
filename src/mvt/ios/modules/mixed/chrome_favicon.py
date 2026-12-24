@@ -95,21 +95,35 @@ class ChromeFavicon(IOSExtraction):
         )
 
         records = []
+        invalid_timestamps = 0
         for row in cur:
-            last_timestamp = int(row[2]) or int(row[3])
+            last_timestamp = None
+            try:
+                last_timestamp = int(row[2]) or int(row[3])
+                isodate = convert_datetime_to_iso(
+                    convert_chrometime_to_datetime(last_timestamp)
+                )
+            except (TypeError, ValueError, OverflowError):
+                isodate = ""
+
+            if not isodate:
+                invalid_timestamps += 1
             records.append(
                 {
                     "url": row[0],
                     "icon_url": row[1],
                     "timestamp": last_timestamp,
-                    "isodate": convert_datetime_to_iso(
-                        convert_chrometime_to_datetime(last_timestamp)
-                    ),
+                    "isodate": isodate,
                 }
             )
 
         cur.close()
         conn.close()
 
+        if invalid_timestamps:
+            self.log.warning(
+                "Kept %d Chrome favicon records with invalid timestamps",
+                invalid_timestamps,
+            )
         self.log.info("Extracted a total of %d favicon records", len(records))
         self.results = sorted(records, key=lambda row: row["isodate"])
