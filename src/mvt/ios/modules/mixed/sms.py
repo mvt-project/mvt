@@ -83,16 +83,18 @@ class SMS(IOSExtraction):
 
     def serialize(self, record: ModuleAtomicResult) -> ModuleSerializedResult:
         text = record["text"].replace("\n", "\\n")
+        sent = record.get("direction") == "sent"
+        preposition = "to" if sent else "from"
         handle = record["phone_number"] or "unknown handle"
         sms_data = (
             f'{record["service"]}: {record["guid"]} "{text}" '
-            f'from {handle} ({record["account"]})'
+            f'{preposition} {handle} ({record["account"]})'
         )
         records = [
             {
                 "timestamp": record["isodate"],
                 "module": self.__class__.__name__,
-                "event": "sms_received",
+                "event": "sms_sent" if sent else "sms_received",
                 "data": sms_data,
             },
         ]

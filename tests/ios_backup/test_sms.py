@@ -161,3 +161,30 @@ class TestSMSModule:
         )
         assert m.results[0]["links"] == ["https://badbadbad.example.org/"]
         assert len(m.alertstore.alerts) == 1
+
+    def test_timeline_direction(self):
+        record = {
+            "text": "hello",
+            "service": "SMS",
+            "guid": "guid",
+            "phone_number": "123",
+            "account": "account",
+            "isodate": "2026-01-01 10:00:00",
+            "isodate_read": "2026-01-01 10:01:00",
+        }
+        m = SMS(
+            results=[
+                {**record, "direction": "sent"},
+                {**record, "direction": "received"},
+            ]
+        )
+        m.to_timeline()
+
+        sent = 'SMS: guid "hello" to 123 (account)'
+        received = 'SMS: guid "hello" from 123 (account)'
+        assert {(e["event"], e["data"]) for e in m.timeline} == {
+            ("sms_sent", sent),
+            ("sms_received", received),
+            ("sms_read", sent),
+            ("sms_read", received),
+        }
