@@ -556,14 +556,14 @@ wheels = [
 
 [[package]]
 name = "iphone-backup-decrypt"
-version = "0.10.0"
+version = "0.12.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "pycryptodome" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/01/b8/a2ec2b10d792403d36bb6661fea6357179c31ece1ed3285c442e636d6335/iphone_backup_decrypt-0.10.0.tar.gz", hash = "sha256:5f2799e58f908cce28d7929dd82231abc8acd57c25b37bce6a2d6a82e018d343", size = 19954, upload-time = "2026-09-17T21:46:44.048Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/12/55/096d521ab6a67abba5ed96dd4b160811971003f1043dc99e8cdd2ba2ef1d/iphone_backup_decrypt-0.12.0.tar.gz", hash = "sha256:e0213efdf5fa848d9e15ebf64aef518ceef747cfcae7a2d77acb292eb99205f7", size = 24208, upload-time = "2026-11-29T15:22:59.601Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/89/10/349b2a720e012921d1457e1d1c2b921b16300a5f3570c4c64d0d3787539f/iphone_backup_decrypt-0.10.0-py3-none-any.whl", hash = "sha256:1ac4345a07b104a3eacab20932b8621cd1e0164e0f03d913e66eed6ea5ee173e", size = 17373, upload-time = "2026-09-17T21:46:42.976Z" },
+    { url = "https://files.pythonhosted.org/packages/0b/2d/d23b6e9779bd01643d5bc48f7c99b08fcaa92a16ad1562cb189a06fe5904/iphone_backup_decrypt-0.12.0-py3-none-any.whl", hash = "sha256:ed05e0f04050c7dea14bfdba61a3ae2bdb9279cbb7bdc9170804a48573f2bcbd", size = 21856, upload-time = "2026-11-29T15:22:58.309Z" },
 ]
 
 [[package]]
@@ -963,7 +963,7 @@ requires-dist = [
     { name = "certifi", specifier = ">=2026.10.19" },
     { name = "click", specifier = "==8.4.2" },
     { name = "cryptography", specifier = "==50.0.0" },
-    { name = "iphone-backup-decrypt", specifier = "==0.10.0" },
+    { name = "iphone-backup-decrypt", specifier = "==0.12.0" },
     { name = "nskeyedunarchiver", specifier = "==1.5.2" },
     { name = "packaging", specifier = "==26.3" },
     { name = "pyahocorasick", specifier = "==2.3.1" },

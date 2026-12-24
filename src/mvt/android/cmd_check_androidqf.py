@@ -121,7 +121,14 @@ class CmdAndroidCheckAndroidQF(Command):
                     context["started"] = metadata.get("started")
                     context["adb_host_public_key"] = metadata.get("adb_host_public_key")
                     break
-            except (json.JSONDecodeError, OSError, TypeError, UnicodeDecodeError):
+            except (
+                json.JSONDecodeError,
+                OSError,
+                TypeError,
+                UnicodeDecodeError,
+                zipfile.BadZipFile,
+                zlib.error,
+            ):
                 self.log.warning(
                     'Unable to read AndroidQF acquisition metadata "%s"', file_path
                 )
@@ -138,7 +145,7 @@ class CmdAndroidCheckAndroidQF(Command):
                         file_path
                     ).decode("utf-8")
                     break
-                except (OSError, UnicodeDecodeError):
+                except (OSError, UnicodeDecodeError, zipfile.BadZipFile, zlib.error):
                     self.log.warning(
                         'Unable to read AndroidQF ADB host key "%s"', file_path
                     )

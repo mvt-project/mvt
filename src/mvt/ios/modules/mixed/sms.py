@@ -26,6 +26,40 @@ SMS_ROOT_PATHS = [
 ]
 
 
+def _attributed_body_text(blob: bytes) -> str:
+    """Get the text of an attributedBody value.
+
+    The value is an NSAttributedString in the "typedstream" format of
+    NSArchiver. The text is its first string: UTF-8 bytes, after a length in one
+    byte, or in two or four bytes that follow the marker 0x81 or 0x82. The result
+    is empty if the value has no such string, or if the value is incomplete.
+    """
+    if not blob.startswith(b"\x04\x0bstreamtyped"):
+        return ""
+
+    marker = b"\x84\x01+"
+    start = blob.find(marker)
+    if start < 0:
+        return ""
+
+    start += len(marker)
+    prefix = blob[start : start + 1]
+    start += 1
+    if prefix in (b"\x81", b"\x82"):
+        size = 2 if prefix == b"\x81" else 4
+        prefix = blob[start : start + size]
+        if len(prefix) < size:
+            return ""
+        start += size
+
+    # A part of the text can hold a part of a URL, so return no text at all.
+    text = blob[start : start + int.from_bytes(prefix, "little")]
+    if not prefix or len(text) < int.from_bytes(prefix, "little"):
+        return ""
+
+    return text.decode("utf-8", errors="replace")
+
+
 class SMS(IOSExtraction):
     """This module extracts all SMS messages containing links."""
 
@@ -156,7 +190,11 @@ class SMS(IOSExtraction):
 
         for item in items:
             message = {}
+            attributed_body = None
             for index, value in enumerate(item):
+                if names[index] == "attributedBody":
+                    attributed_body = value
+
                 # We base64 escape some of the attributes that could contain
                 # binary data.
                 if (
@@ -178,7 +216,11 @@ class SMS(IOSExtraction):
 
             # Sometimes "text" is None instead of empty string.
             if not message.get("text", None):
-                message["text"] = ""
+                # Recent versions of iOS leave the text column of some messages
+                # empty, for example of edited ones.
+                message["text"] = (
+                    _attributed_body_text(attributed_body) if attributed_body else ""
+                )
 
             # Extract links from the SMS message.
             message_links = check_for_links(message.get("text", ""))
