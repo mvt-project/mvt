@@ -3,6 +3,8 @@
 # Use of this software is governed by the MVT License 1.1 that can be found at
 #   https://license.mvt.re/1.1/
 
+import logging
+
 import pytest
 
 from mvt.common.alerts import AlertStore
@@ -79,6 +81,17 @@ def test_module_cannot_overwrite_an_input_reached_by_another_path(tmp_path, oper
         operation(module)
 
     assert source.read_text() == '["source evidence"]'
+
+
+def test_saving_twice_logs_only_the_file_of_an_earlier_run(tmp_path, caplog):
+    (tmp_path / "mvt_module.json").write_text('["earlier run"]')
+    module = MVTModule(results_path=str(tmp_path), results=[{"found": True}])
+
+    with caplog.at_level(logging.INFO):
+        module.save_to_json()
+        module.save_to_json()
+
+    assert caplog.messages == ['Overwrote "mvt_module.json" of an earlier run']
 
 
 def test_module_keeps_files_saved_by_another_module_of_the_same_run(tmp_path):

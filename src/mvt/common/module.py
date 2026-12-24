@@ -49,6 +49,12 @@ def _is_same_file(first: Path, second: Path) -> bool:
         return False
 
 
+def log_replaced_file(log: logging.Logger, path: Path) -> None:
+    """Record what became of a file which an earlier run had saved."""
+    action = "Overwrote" if path.exists() else "Deleted"
+    log.info('%s "%s" of an earlier run', action, path.name)
+
+
 def validate_output_paths(
     target_path: Optional[str],
     results_path: Optional[str],
@@ -124,6 +130,8 @@ class MVTModule:
         # Which module wrote each output file. Commands share one dict between
         # all the modules of a run, including those of their sub-commands.
         self.saved_outputs: Dict[str, "MVTModule"] = {}
+        # Files of an earlier run which were removed and not yet logged.
+        self._previous_outputs: list[Path] = []
 
     def get_dependency_results(
         self, module_class: type["MVTModule"]
@@ -184,11 +192,24 @@ class MVTModule:
         validate_output_paths(self.target_path, self.results_path, output_names)
         validate_output_paths(self.file_path, self.results_path, output_names)
         for name in output_names:
-            if self.saved_outputs.get(name, self) is not self:
+            owner = self.saved_outputs.get(name)
+            if owner is not None and owner is not self:
                 continue
             path = Path(self.results_path) / name
+            if owner is None and path.exists():
+                self._previous_outputs.append(path)
             path.unlink(missing_ok=True)
             self.saved_outputs.pop(name, None)
+
+    def _log_previous_outputs(self) -> None:
+        """Log the files of an earlier run which this module replaced.
+
+        They are removed before the extraction, but only once it is over is it
+        known whether they were overwritten or deleted.
+        """
+        for path in self._previous_outputs:
+            log_replaced_file(self.log, path)
+        self._previous_outputs.clear()
 
     def save_to_json(self) -> None:
         if not self.results_path:
@@ -232,6 +253,8 @@ class MVTModule:
                 json.dump(
                     self.alertstore.as_json(), handle, indent=4, cls=CustomJSONEncoder
                 )
+
+        self._log_previous_outputs()
 
     def serialize(self, result: ModuleAtomicResult) -> ModuleSerializedResult:
         raise NotImplementedError
@@ -357,6 +380,8 @@ def run_module(module: MVTModule) -> None:
             )
 
         module.save_to_json()
+    finally:
+        module._log_previous_outputs()
 
 
 def save_timeline(timeline: list, timeline_path: str, is_utc: bool = True) -> None:

@@ -23,6 +23,7 @@ from .indicators import Indicators
 from .module import (
     EncryptedBackupError,
     MVTModule,
+    log_replaced_file,
     run_module,
     save_timeline,
     validate_output_paths,
@@ -41,6 +42,18 @@ from .utils import (
     get_sha256_from_file_path,
 )
 from .version import MVT_VERSION
+
+
+COMMAND_LOG = "command.log"
+# The files a run stores for the whole command, in addition to those of its
+# modules. Unlike them, the log is appended to.
+SUMMARY_FILES = (
+    "timeline.csv",
+    "alerts_timeline.csv",
+    "alerts.json",
+    "urls.json",
+    "info.json",
+)
 
 
 class Command:
@@ -118,14 +131,7 @@ class Command:
                 sys.exit(1)
 
     def _validate_storage(self, modules: list[type[MVTModule]]) -> None:
-        output_names = [
-            "command.log",
-            "info.json",
-            "alerts.json",
-            "alerts_timeline.csv",
-            "timeline.csv",
-            "urls.json",
-        ]
+        output_names = [COMMAND_LOG, *SUMMARY_FILES]
         output_names.extend(
             f"{module.get_slug()}{suffix}"
             for module in modules
@@ -161,29 +167,28 @@ class Command:
             )
             m.saved_outputs = self.saved_outputs
             m._clear_saved_results()
+            m._log_previous_outputs()
 
-    def _clear_previous_summaries(self) -> None:
-        """Remove the files an earlier run stored for the whole command."""
-        if not self.results_path:
-            return
+    def _previous_files(self) -> dict[str, Path]:
+        """Return the files an earlier run stored for the whole command.
 
-        for name in (
-            "info.json",
-            "alerts.json",
-            "alerts_timeline.csv",
-            "timeline.csv",
-            "urls.json",
-        ):
-            (Path(self.results_path) / name).unlink(missing_ok=True)
+        A sub-command shares the folder of its parent, which looks for them.
+        """
+        if not self.results_path or self.sub_command:
+            return {}
+
+        paths = {
+            name: Path(self.results_path) / name
+            for name in (COMMAND_LOG, *SUMMARY_FILES)
+        }
+        return {name: path for name, path in paths.items() if path.exists()}
 
     def _setup_logging(self):
         if not self.results_path:
             return
 
         logger = logging.getLogger("mvt")
-        file_handler = logging.FileHandler(
-            os.path.join(self.results_path, "command.log")
-        )
+        file_handler = logging.FileHandler(os.path.join(self.results_path, COMMAND_LOG))
         formatter = logging.Formatter(
             "%(asctime)s - %(name)s - %(levelname)s - %(message)s"
         )
@@ -793,6 +798,9 @@ class Command:
         # or removing any previous module output. Resolve path aliases too.
         self._validate_storage([])
 
+        # Look for an earlier run before this one creates its own files.
+        previous_files = self._previous_files()
+
         # The output folder and its command.log exist for a run, so that
         # listing modules or rejecting a target leaves nothing behind.
         # Resolving the module list can warn, so the log comes first.
@@ -804,6 +812,14 @@ class Command:
             return
 
         self._validate_storage(ordered_modules)
+
+        if previous_files:
+            self.log.warning(
+                "The output folder %s already contains the output of an earlier "
+                "run. Every file of it which this run overwrites or deletes "
+                "will be logged.",
+                self.results_path,
+            )
 
         # Read the indicators once the run is certain to happen, before
         # init() does any work on the target, so that a missing indicators
@@ -861,8 +877,10 @@ class Command:
                 # The analysis stops here, so nothing replaces the output of a
                 # previous run, which does not describe this backup.
                 self.clear_previous_results(ordered_modules)
-                if not self.sub_command:
-                    self._clear_previous_summaries()
+                for name in SUMMARY_FILES:
+                    if name in previous_files:
+                        previous_files[name].unlink(missing_ok=True)
+                        log_replaced_file(self.log, previous_files[name])
                 return
 
             self.executed.append(m)
@@ -880,8 +898,13 @@ class Command:
         if self.sub_command:
             return
 
-        self._store_timeline()
-        self._store_alerts_timeline()
-        self._store_alerts()
-        self._store_urls()
-        self._store_info()
+        for name, store in (
+            ("timeline.csv", self._store_timeline),
+            ("alerts_timeline.csv", self._store_alerts_timeline),
+            ("alerts.json", self._store_alerts),
+            ("urls.json", self._store_urls),
+            ("info.json", self._store_info),
+        ):
+            store()
+            if name in previous_files:
+                log_replaced_file(self.log, previous_files[name])

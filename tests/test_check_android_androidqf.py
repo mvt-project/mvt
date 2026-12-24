@@ -775,3 +775,30 @@ def test_skipped_sub_commands_keep_results_of_modules_not_selected(
     ).run()
 
     assert previous <= {path.name for path in output_of_previous_run.iterdir()}
+
+
+def test_rerun_logs_replaced_files_of_sub_commands_once(
+    acquisition_with_mounts, output_of_previous_run, caplog
+):
+    (output_of_previous_run / "mounts.json").write_text("[]", encoding="utf-8")
+    (output_of_previous_run / "command.log").write_text("", encoding="utf-8")
+
+    with caplog.at_level(logging.INFO, logger="mvt"):
+        CmdAndroidCheckAndroidQF(
+            target_path=str(acquisition_with_mounts),
+            results_path=str(output_of_previous_run),
+        ).run()
+
+    messages = [
+        message for message in caplog.messages if "of an earlier run" in message
+    ]
+    assert sorted(messages) == [
+        'Deleted "bugreport_mounts.json" of an earlier run',
+        'Deleted "security_event.json" of an earlier run',
+        'Deleted "sms.json" of an earlier run',
+        'Deleted "sms_detected.json" of an earlier run',
+        'Overwrote "mounts.json" of an earlier run',
+        f"The output folder {output_of_previous_run} already contains the output "
+        "of an earlier run. Every file of it which this run overwrites or deletes "
+        "will be logged.",
+    ]
