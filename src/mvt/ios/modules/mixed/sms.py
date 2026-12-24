@@ -122,8 +122,8 @@ class SMS(IOSExtraction):
                 SELECT
                     message.*,
                     handle.id as "phone_number"
-                FROM message, handle
-                WHERE handle.rowid = message.handle_id;
+                FROM message
+                LEFT JOIN handle ON handle.rowid = message.handle_id;
             """
             )
             # Force the query early to catch database issues
