@@ -40,6 +40,15 @@ class InsufficientPrivileges(Exception):
     pass
 
 
+def _is_same_file(first: Path, second: Path) -> bool:
+    """Compare what two paths lead to, as a folder can be mounted twice."""
+    try:
+        return first.samefile(second)
+    except OSError:
+        # Usually an output file or folder which does not exist yet.
+        return False
+
+
 def validate_output_paths(
     target_path: Optional[str],
     results_path: Optional[str],
@@ -49,11 +58,11 @@ def validate_output_paths(
     if not target_path or not results_path:
         return
 
-    target = Path(target_path).resolve()
-    output = Path(results_path).resolve()
-    if target == output or (
+    target = Path(target_path)
+    output = Path(results_path)
+    if _is_same_file(target, output) or (
         target.is_file()
-        and any(target == (output / name).resolve() for name in output_names)
+        and any(_is_same_file(target, output / name) for name in output_names)
     ):
         raise ValueError(
             "The output location overlaps the acquisition; "

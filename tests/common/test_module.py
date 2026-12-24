@@ -63,6 +63,24 @@ def test_module_cannot_overwrite_an_input_file(
     assert source.read_text() == '["source evidence"]'
 
 
+@pytest.mark.parametrize("operation", [run_module, MVTModule.save_to_json])
+def test_module_cannot_overwrite_an_input_reached_by_another_path(tmp_path, operation):
+    # Resolving a hard link, like a folder mounted twice, gives another path.
+    source = tmp_path / "evidence.json"
+    source.write_text('["source evidence"]')
+    output = tmp_path / "output"
+    output.mkdir()
+    (output / "mvt_module.json").hardlink_to(source)
+    module = MVTModule(
+        target_path=str(source), results_path=str(output), results=[{"found": True}]
+    )
+
+    with pytest.raises(ValueError, match="choose a separate output directory"):
+        operation(module)
+
+    assert source.read_text() == '["source evidence"]'
+
+
 def test_module_keeps_files_saved_by_another_module_of_the_same_run(tmp_path):
     saved_outputs: dict[str, MVTModule] = {}
     first = MVTModule(results_path=str(tmp_path), results=[{"found": True}])
