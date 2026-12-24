@@ -64,13 +64,20 @@ class ConfigurationProfiles(IOSExtraction):
 
         for result in self.results:
             if result["plist"].get("PayloadUUID"):
+                # The display name is optional in a configuration profile.
+                profile_name = (
+                    result["plist"].get("PayloadDisplayName")
+                    or result["plist"].get("PayloadIdentifier")
+                    or "unnamed"
+                )
+
                 # Alert on any known malicious configuration profiles in the
                 # indicator list.
                 ioc_match = self.indicators.check_profile(
                     result["plist"]["PayloadUUID"]
                 )
                 if ioc_match:
-                    warning_message = f'Found a known malicious configuration profile "{result["plist"]["PayloadDisplayName"]}" with UUID "{result["plist"]["PayloadUUID"]}"'
+                    warning_message = f'Found a known malicious configuration profile "{profile_name}" with UUID "{result["plist"]["PayloadUUID"]}"'
                     self.alertstore.critical(
                         warning_message,
                         result.get("install_date") or "",
@@ -88,7 +95,7 @@ class ConfigurationProfiles(IOSExtraction):
                         payload_content.get("PayloadType")
                         == "com.apple.notificationsettings"
                     ):
-                        warning_message = f'Found a potentially suspicious configuration profile "{result["plist"]["PayloadDisplayName"]}" with payload type {payload_content["PayloadType"]}'
+                        warning_message = f'Found a potentially suspicious configuration profile "{profile_name}" with payload type {payload_content["PayloadType"]}'
                         self.alertstore.medium(
                             warning_message, result.get("install_date") or "", result
                         )
