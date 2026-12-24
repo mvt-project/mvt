@@ -17,7 +17,7 @@ def test_message_without_handle(tmp_path):
     backup_id = SMS_BACKUP_IDS[0]
     shutil.copy(f"{get_ios_backup_folder()}/{backup_id[:2]}/{backup_id}", db_path)
     conn = sqlite3.connect(db_path)
-    conn.execute("UPDATE message SET handle_id = 0")
+    conn.execute("UPDATE message SET handle_id = 0, is_from_me = 0")
     conn.commit()
     conn.close()
 
@@ -28,3 +28,4 @@ def test_message_without_handle(tmp_path):
     assert m.results[0]["phone_number"] is None
     assert m.results[0]["links"] == ["https://badbadbad.example.org/"]
     assert len(m.timeline) == 2
+    assert all("from unknown handle" in event["data"] for event in m.timeline)
