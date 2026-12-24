@@ -4,6 +4,8 @@
 #   https://license.mvt.re/1.1/
 import logging
 
+import pytest
+
 from mvt.android.artifacts.dumpsys_packages import DumpsysPackagesArtifact
 from mvt.common.indicators import Indicators
 
@@ -63,6 +65,47 @@ class TestDumpsysPackagesArtifact:
         assert len(dpa.alertstore.alerts) == 0
         dpa.check_indicators()
         assert len(dpa.alertstore.alerts) == 1
+        assert dpa.alertstore.alerts[0].event_time == "2008-12-31 16:00:00"
+
+    @pytest.mark.parametrize(
+        "dates, expected",
+        [
+            (
+                "    timeStamp=2009-01-01 00:00:00\n"
+                "    lastUpdateTime=2025-01-01 01:02:03\n",
+                "2025-01-01 01:02:03",
+            ),
+            ("    lastUpdateTime=2025-01-01 01:02:03\n", "2025-01-01 01:02:03"),
+            ("    timeStamp=2009-01-01 00:00:00\n", "2009-01-01 00:00:00"),
+        ],
+    )
+    def test_package_alert_time(self, indicators_factory, dates, expected):
+        dpa = DumpsysPackagesArtifact()
+        dpa.indicators = indicators_factory(app_ids=["com.topjohnwu.magisk"])
+        dpa.parse(
+            "Packages:\n  Package [com.topjohnwu.magisk]:\n    appId=10001\n" + dates
+        )
+
+        dpa.check_indicators()
+
+        # One alert for the root package and one for the matching indicator.
+        assert [alert.event_time for alert in dpa.alertstore.alerts] == [
+            expected,
+            expected,
+        ]
+
+    def test_package_alert_without_any_date(self):
+        dpa = DumpsysPackagesArtifact()
+        dpa.parse(
+            """Packages:
+  Package [com.topjohnwu.magisk]:
+    appId=10001
+"""
+        )
+
+        dpa.check_indicators()
+
+        assert [alert.event_time for alert in dpa.alertstore.alerts] == [""]
 
     def test_hidden_packages_and_per_user_state(self):
         dpa = DumpsysPackagesArtifact()

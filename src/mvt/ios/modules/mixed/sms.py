@@ -117,11 +117,16 @@ class SMS(IOSExtraction):
             if message.get("text", "").startswith(alert_old) or message.get(
                 "text", ""
             ).startswith(alert_new):
-                self.alertstore.high(
-                    f"Apple warning about state-sponsored attack received on {message['isodate']}",
-                    message["isodate"],
-                    message,
-                )
+                timestamp = message["isodate"]
+                if message.get("direction") == "sent":
+                    description = (
+                        f"Sent message containing Apple spyware warning text on {timestamp}"
+                    )
+                else:
+                    description = (
+                        f"Apple warning about state-sponsored attack received on {timestamp}"
+                    )
+                self.alertstore.high(description, timestamp, message)
 
         if not self.indicators:
             return
@@ -139,7 +144,10 @@ class SMS(IOSExtraction):
         ):
             if ioc_match:
                 self.alertstore.critical(
-                    ioc_match.message, "", result, matched_indicator=ioc_match.ioc
+                    ioc_match.message,
+                    result.get("isodate") or "",
+                    result,
+                    matched_indicator=ioc_match.ioc,
                 )
 
     def collect_url_results(self) -> None:
