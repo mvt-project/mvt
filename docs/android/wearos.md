@@ -6,8 +6,8 @@ command: acquire the data with [AndroidQF](https://github.com/mvt-project/androi
 then run `mvt-android check-androidqf` on the result.
 
 When the acquisition's `getprop.txt` declares the `watch` form factor in
-`ro.build.characteristics`, MVT reports the watch in its output so that the
-results are clearly attributed to a Wear OS device.
+`ro.build.characteristics`, MVT identifies the device as an Android watch.
+This property alone cannot confirm that the watch runs Wear OS.
 
 ## Connect the watch over ADB
 
@@ -62,9 +62,10 @@ mvt-android check-androidqf /path/to/androidqf-output
 
 ## What to expect from a watch acquisition
 
-- **Fewer artifacts.** Watches have no telephony stack, so SMS and MMS
-  backups are usually empty or missing, and some `dumpsys` services available
-  on a phone do not exist on a watch.
+- **Available artifacts vary by model, connectivity and Android version.**
+  Some watches support cellular calls and messaging. SMS and MMS backups
+  may still be empty or unavailable, and some `dumpsys` services found on
+  phones may be absent.
 - **Missing optional files are skipped.** When the acquisition has no
   `backup.ab` or no `bugreport.zip`, MVT skips the modules that need them and
   keeps checking the rest of the data.
