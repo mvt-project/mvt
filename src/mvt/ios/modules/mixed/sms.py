@@ -49,7 +49,11 @@ class SMS(IOSExtraction):
 
     def serialize(self, record: ModuleAtomicResult) -> ModuleSerializedResult:
         text = record["text"].replace("\n", "\\n")
-        sms_data = f'{record["service"]}: {record["guid"]} "{text}" from {record["phone_number"]} ({record["account"]})'
+        handle = record["phone_number"] or "unknown handle"
+        sms_data = (
+            f'{record["service"]}: {record["guid"]} "{text}" '
+            f'from {handle} ({record["account"]})'
+        )
         records = [
             {
                 "timestamp": record["isodate"],
@@ -122,8 +126,8 @@ class SMS(IOSExtraction):
                 SELECT
                     message.*,
                     handle.id as "phone_number"
-                FROM message, handle
-                WHERE handle.rowid = message.handle_id;
+                FROM message
+                LEFT JOIN handle ON handle.rowid = message.handle_id;
             """
             )
             # Force the query early to catch database issues
