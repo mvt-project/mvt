@@ -26,6 +26,29 @@ SMS_ROOT_PATHS = [
 ]
 
 
+def _attributed_body_text(blob: bytes) -> str:
+    """Get the text of an attributedBody value.
+
+    The value is an NSAttributedString in the "typedstream" format of
+    NSArchiver. The text is its first string: UTF-8 bytes, after a length in one
+    byte, or in two or four bytes that follow the marker 0x81 or 0x82.
+    """
+    marker = b"\x84\x01+"
+    start = blob.find(marker)
+    if start < 0:
+        return ""
+
+    start += len(marker)
+    length = int.from_bytes(blob[start : start + 1], "little")
+    start += 1
+    if length in (0x81, 0x82):
+        size = 2 if length == 0x81 else 4
+        length = int.from_bytes(blob[start : start + size], "little")
+        start += size
+
+    return blob[start : start + length].decode("utf-8", errors="replace")
+
+
 class SMS(IOSExtraction):
     """This module extracts all SMS messages containing links."""
 
@@ -145,7 +168,11 @@ class SMS(IOSExtraction):
 
         for item in items:
             message = {}
+            attributed_body = None
             for index, value in enumerate(item):
+                if names[index] == "attributedBody":
+                    attributed_body = value
+
                 # We base64 escape some of the attributes that could contain
                 # binary data.
                 if (
@@ -167,7 +194,11 @@ class SMS(IOSExtraction):
 
             # Sometimes "text" is None instead of empty string.
             if not message.get("text", None):
-                message["text"] = ""
+                # Recent versions of iOS leave the text column of some messages
+                # empty, for example of edited ones.
+                message["text"] = (
+                    _attributed_body_text(attributed_body) if attributed_body else ""
+                )
 
             # Extract links from the SMS message.
             message_links = check_for_links(message.get("text", ""))
