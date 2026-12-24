@@ -226,8 +226,10 @@ class TombstoneCrashArtifact(AndroidArtifact):
             # eg. "Process uptime: 40s"
             tombstone[destination_key] = int(value_clean.rstrip("s"))
         elif destination_key == "command_line":
-            # Wrap in list for consistency with protobuf format (repeated string).
-            tombstone[destination_key] = [value_clean]
+            # Split into a list for consistency with protobuf format (repeated
+            # string). debuggerd joins the arguments with spaces, so an argument
+            # that itself contains a space cannot be recovered.
+            tombstone[destination_key] = value_clean.split()
         else:
             tombstone[destination_key] = value_clean
         return True

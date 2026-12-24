@@ -159,6 +159,39 @@ class TestTombstoneCrashArtifact:
         alerts = tombstone_artifact.alertstore.alerts
         assert [alert.matched_indicator.value for alert in alerts] == [ioc]
 
+    @pytest.mark.parametrize(
+        ("ioc", "matches"), [("implant", ["implant"]), ("config", [])]
+    )
+    def test_check_process_of_text_tombstone_without_binary_path(
+        self, indicator_file, ioc, matches
+    ):
+        tombstone_artifact = TombstoneCrashArtifact()
+        content = (
+            "Build fingerprint: 'test'\n"
+            "Revision: '0'\n"
+            "ABI: 'arm64'\n"
+            "Timestamp: 2021-09-29 17:43:49+0200\n"
+            "Cmdline: /bin/implant --config /tmp/config\n"
+            "pid: 9850, tid: 9893, name: worker\n"
+            "uid: 10123\n"
+            "signal 6 (SIGABRT), code -1 (SI_QUEUE), fault addr --------\n"
+        )
+        tombstone_artifact.parse(
+            "tombstone_00", datetime.datetime(2021, 9, 29), content.encode()
+        )
+        result = tombstone_artifact.results[0]
+        assert result["binary_path"] is None
+
+        indicators = Indicators(log=logging.getLogger())
+        indicators.parse_stix2(indicator_file)
+        indicators.ioc_collections[0]["processes"].append(ioc)
+        tombstone_artifact.indicators = indicators
+
+        tombstone_artifact.check_indicators()
+        alerts = tombstone_artifact.alertstore.alerts
+        assert [alert.matched_indicator.value for alert in alerts] == matches
+        assert result["command_line"] == ["/bin/implant", "--config", "/tmp/config"]
+
     def test_check_process_of_protobuf_tombstone(self, indicator_file):
         with open(get_artifact("android_data/tombstone_process.pb"), "rb") as f:
             tombstone = Tombstone().parse(f.read())
