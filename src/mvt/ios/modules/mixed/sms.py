@@ -31,22 +31,33 @@ def _attributed_body_text(blob: bytes) -> str:
 
     The value is an NSAttributedString in the "typedstream" format of
     NSArchiver. The text is its first string: UTF-8 bytes, after a length in one
-    byte, or in two or four bytes that follow the marker 0x81 or 0x82.
+    byte, or in two or four bytes that follow the marker 0x81 or 0x82. The result
+    is empty if the value has no such string, or if the value is incomplete.
     """
+    if not blob.startswith(b"\x04\x0bstreamtyped"):
+        return ""
+
     marker = b"\x84\x01+"
     start = blob.find(marker)
     if start < 0:
         return ""
 
     start += len(marker)
-    length = int.from_bytes(blob[start : start + 1], "little")
+    prefix = blob[start : start + 1]
     start += 1
-    if length in (0x81, 0x82):
-        size = 2 if length == 0x81 else 4
-        length = int.from_bytes(blob[start : start + size], "little")
+    if prefix in (b"\x81", b"\x82"):
+        size = 2 if prefix == b"\x81" else 4
+        prefix = blob[start : start + size]
+        if len(prefix) < size:
+            return ""
         start += size
 
-    return blob[start : start + length].decode("utf-8", errors="replace")
+    # A part of the text can hold a part of a URL, so return no text at all.
+    text = blob[start : start + int.from_bytes(prefix, "little")]
+    if not prefix or len(text) < int.from_bytes(prefix, "little"):
+        return ""
+
+    return text.decode("utf-8", errors="replace")
 
 
 class SMS(IOSExtraction):

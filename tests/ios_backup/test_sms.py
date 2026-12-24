@@ -37,6 +37,8 @@ MUTABLE_ATTRIBUTED_BODY = b64decode(
         "hAEqhJubAIaGhg=="
     )
 )
+# The start of a typedstream, up to the length of its first string.
+HEADER = ATTRIBUTED_BODY[: ATTRIBUTED_BODY.index(b"\x84\x01+") + 3]
 
 
 def _copy_of_sms_db(tmp_path):
@@ -108,13 +110,31 @@ class TestSMSModule:
                 MUTABLE_ATTRIBUTED_BODY,
                 "D\u00f6ner \U0001f959 https://badbadbad.example.org/",
             ),
-            (b"\x84\x01+\x81\xe6\x00" + b"x" * 230 + b"\x86", "x" * 230),
-            (b"\x84\x01+\x82\x40\x9c\x00\x00" + b"x" * 40000 + b"\x86", "x" * 40000),
-            (b"\x84\x01+\x00\x86", ""),
-            (b"\x84\x01+", ""),
+            (HEADER + b"\x81\xe6\x00" + b"x" * 230 + b"\x86", "x" * 230),
+            (HEADER + b"\x82\x40\x9c\x00\x00" + b"x" * 40000 + b"\x86", "x" * 40000),
+            (HEADER + b"\x00\x86", ""),
+            (HEADER, ""),
+            (HEADER + b"\x81\x01", ""),
+            (HEADER + b"\x82\x01\x00\x00", ""),
+            (HEADER + b"\x81\xe6\x00" + b"x" * 229, ""),
+            (ATTRIBUTED_BODY.split(b".org/")[0], ""),
+            (b"\x84\x01+\x04text\x86", ""),
             (b"unknown", ""),
         ],
-        ids=["short", "mutable", "two-bytes", "four-bytes", "empty", "cut", "unknown"],
+        ids=[
+            "short",
+            "mutable",
+            "two-bytes",
+            "four-bytes",
+            "empty",
+            "no-length",
+            "cut-two-byte-length",
+            "cut-four-byte-length",
+            "cut-long-text",
+            "cut-url",
+            "no-typedstream-header",
+            "unknown",
+        ],
     )
     def test_attributed_body_text(self, blob, text):
         assert sms._attributed_body_text(blob) == text
