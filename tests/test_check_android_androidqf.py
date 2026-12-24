@@ -718,3 +718,60 @@ def test_modules_run_by_check_androidqf_have_unique_slugs():
     slugs = [module.get_slug() for module in modules]
 
     assert len(slugs) == len(set(slugs))
+
+
+@pytest.fixture()
+def output_of_previous_run(tmp_path):
+    """An output folder with a result of every sub-command."""
+    output = tmp_path / "output"
+    output.mkdir()
+    for name in (
+        "bugreport_mounts.json",
+        "sms.json",
+        "sms_detected.json",
+        "security_event.json",
+        "unrelated.json",
+    ):
+        (output / name).write_text('["previous run"]', encoding="utf-8")
+    return output
+
+
+@pytest.mark.parametrize("use_zip", [False, True])
+@pytest.mark.parametrize("backup", [None, b"", b"ANDROID BACKUP\n5\n0\nnone\ncorrupt"])
+def test_skipped_sub_commands_drop_results_of_previous_run(
+    tmp_path, output_of_previous_run, use_zip, backup
+):
+    acquisition = tmp_path / "acquisition"
+    acquisition.mkdir()
+    (acquisition / "getprop.txt").write_text("", encoding="utf-8")
+    if backup is not None:
+        (acquisition / "backup.ab").write_bytes(backup)
+    target = str(acquisition)
+    if use_zip:
+        target = shutil.make_archive(target, "zip", acquisition)
+
+    CmdAndroidCheckAndroidQF(
+        target_path=target, results_path=str(output_of_previous_run)
+    ).run()
+
+    leftovers = {
+        path.name
+        for path in output_of_previous_run.iterdir()
+        if "previous run" in path.read_text(encoding="utf-8")
+    }
+    assert leftovers == {"unrelated.json"}
+
+
+def test_skipped_sub_commands_keep_results_of_modules_not_selected(
+    acquisition_with_mounts, output_of_previous_run
+):
+    (acquisition_with_mounts / "bugreport.zip").unlink()
+    previous = {path.name for path in output_of_previous_run.iterdir()}
+
+    CmdAndroidCheckAndroidQF(
+        target_path=str(acquisition_with_mounts),
+        results_path=str(output_of_previous_run),
+        module_name="RootBinaries",
+    ).run()
+
+    assert previous <= {path.name for path in output_of_previous_run.iterdir()}

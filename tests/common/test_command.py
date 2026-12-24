@@ -13,7 +13,11 @@ from click.testing import CliRunner
 
 from mvt.common.command import Command
 from mvt.common.indicators import Indicators
-from mvt.common.module import DatabaseNotFoundError, MVTModule
+from mvt.common.module import (
+    DatabaseNotFoundError,
+    EncryptedBackupError,
+    MVTModule,
+)
 
 
 class RecordingModule(MVTModule):
@@ -80,6 +84,16 @@ class SavedOutputModule(RecordingModule):
             "event": "saved_output",
             "data": result["url"],
         }
+
+
+class EncryptionCheckModule(RecordingModule):
+    def run(self):
+        if self.module_options.get("encrypted"):
+            raise EncryptedBackupError("The backup is encrypted")
+
+
+class BeforeEncryptionCheckModule(SavedOutputModule):
+    pass
 
 
 class CustomIOSBackupModule(RecordingModule):
@@ -455,6 +469,30 @@ class TestCommand:
         assert not (tmp_path / "alerts.json").exists()
         assert (tmp_path / "urls.json").is_file()
         assert (tmp_path / "timeline.csv").is_file()
+
+    def test_encrypted_backup_drops_output_of_previous_run(self, tmp_path):
+        unrelated = tmp_path / "another_module.json"
+        unrelated.write_text('["keep"]')
+        for module_options in ({}, {"encrypted": True}):
+            cmd = RecordingCommand(
+                results_path=str(tmp_path),
+                module_options=module_options,
+                iocs=Indicators(),
+            )
+            cmd.modules = [
+                BeforeEncryptionCheckModule,
+                EncryptionCheckModule,
+                SavedOutputModule,
+            ]
+            cmd.run()
+
+        # What the second run saved before it stopped is kept.
+        assert {path.name for path in tmp_path.iterdir()} == {
+            "another_module.json",
+            "before_encryption_check_module.json",
+            "before_encryption_check_module_detected.json",
+            "command.log",
+        }
 
     def test_modules_run_in_stable_topological_order(self):
         cmd = RecordingCommand()

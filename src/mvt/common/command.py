@@ -137,6 +137,45 @@ class Command:
             self.log.error("%s", exc)
             sys.exit(1)
 
+    def clear_previous_results(
+        self, modules: Optional[list[type[MVTModule]]] = None
+    ) -> None:
+        """Remove what an earlier run saved for the modules of this command.
+
+        Modules clear their own output when they run. This is for those which
+        never do, because their command is skipped or stops before reaching
+        them. Files saved during the current run are kept.
+        """
+        if not self.results_path:
+            return
+
+        if modules is None:
+            modules = self._ordered_modules() or []
+
+        for module in modules:
+            m = module(
+                target_path=self.target_path,
+                results_path=self.results_path,
+                module_options=self.module_options,
+                log=get_module_logger(module),
+            )
+            m.saved_outputs = self.saved_outputs
+            m._clear_saved_results()
+
+    def _clear_previous_summaries(self) -> None:
+        """Remove the files an earlier run stored for the whole command."""
+        if not self.results_path:
+            return
+
+        for name in (
+            "info.json",
+            "alerts.json",
+            "alerts_timeline.csv",
+            "timeline.csv",
+            "urls.json",
+        ):
+            (Path(self.results_path) / name).unlink(missing_ok=True)
+
     def _setup_logging(self):
         if not self.results_path:
             return
@@ -819,6 +858,11 @@ class Command:
                     "The backup appears to be encrypted. "
                     "Please decrypt it first using `mvt-ios decrypt-backup`."
                 )
+                # The analysis stops here, so nothing replaces the output of a
+                # previous run, which does not describe this backup.
+                self.clear_previous_results(ordered_modules)
+                if not self.sub_command:
+                    self._clear_previous_summaries()
                 return
 
             self.executed.append(m)
