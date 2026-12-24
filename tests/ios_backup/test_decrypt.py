@@ -6,12 +6,12 @@
 import hashlib
 import logging
 import plistlib
+import sqlite3
 import threading
 from pathlib import Path
 
 import pytest
 from Crypto.Cipher import AES
-from iphone_backup_decrypt import IncorrectPassphraseError
 
 from mvt.ios.decrypt import DecryptBackup, MVTEncryptedBackup
 
@@ -19,9 +19,7 @@ from mvt.ios.decrypt import DecryptBackup, MVTEncryptedBackup
 def _encrypted_file(backup_path, file_id, key, plaintext):
     padding_length = AES.block_size - (len(plaintext) % AES.block_size)
     padded = plaintext + bytes([padding_length]) * padding_length
-    encrypted = AES.new(key, AES.MODE_CBC, iv=b"\x00" * AES.block_size).encrypt(
-        padded
-    )
+    encrypted = AES.new(key, AES.MODE_CBC, iv=b"\x00" * AES.block_size).encrypt(padded)
     source_path = backup_path / file_id[:2] / file_id
     source_path.parent.mkdir(parents=True)
     source_path.write_bytes(encrypted)
@@ -31,7 +29,8 @@ def _keybag_tlv(tag, value):
     return tag + len(value).to_bytes(4, "big") + value
 
 
-def test_derived_key_can_unlock_keybag(mocker, tmp_path, caplog):
+@pytest.mark.parametrize("encrypted_flag", [True, False, None])
+def test_derived_key_can_unlock_keybag(tmp_path, caplog, encrypted_flag):
     password = b"backup password"
     salt = b"salt" * 4
     dpsl = b"dpsl" * 4
@@ -53,48 +52,55 @@ def test_derived_key_can_unlock_keybag(mocker, tmp_path, caplog):
             _keybag_tlv(b"WPKY", wrapped_class_key),
         ]
     )
-    (tmp_path / "Manifest.plist").write_bytes(
-        plistlib.dumps({"IsEncrypted": True, "BackupKeyBag": keybag_data})
+    manifest_key = b"m" * 32
+    manifest = {
+        "BackupKeyBag": keybag_data,
+        "ManifestKey": (1).to_bytes(4, "little")
+        + AES.new(b"k" * 32, AES.MODE_KW).seal(manifest_key),
+    }
+    if encrypted_flag is not None:
+        manifest["IsEncrypted"] = encrypted_flag
+    plist_path = tmp_path / "Manifest.plist"
+    plist_path.write_bytes(plistlib.dumps(manifest))
+    db = tmp_path / "Manifest.db"
+    conn = sqlite3.connect(db)
+    conn.executescript(
+        "CREATE TABLE Files(fileID, domain, relativePath, file, flags);"
+        "INSERT INTO Files VALUES ('ab', 'test', 'dir', x'01', 2),"
+        " ('cd', 'test', 'link', x'02', 4);"
     )
-    (tmp_path / "Manifest.db").touch()
+    conn.close()
+    cipher = AES.new(manifest_key, AES.MODE_CBC, iv=bytes(16))
+    db.write_bytes(cipher.encrypt(db.read_bytes() + bytes([16]) * 16))
 
-    with pytest.raises(IncorrectPassphraseError):
-        MVTEncryptedBackup(
-            backup_directory=str(tmp_path), passphrase="wrong"
-        )._read_and_unlock_keybag()
-
-    password_backup = MVTEncryptedBackup(
-        backup_directory=str(tmp_path), passphrase=password
-    )
-    password_backup._read_and_unlock_keybag()
-    assert password_backup.get_decryption_key() == derived_key.hex()
-
-    key_backup = MVTEncryptedBackup(
-        backup_directory=str(tmp_path), passphrase_key=derived_key
-    )
-    key_backup._read_and_unlock_keybag()
-    assert key_backup.get_decryption_key() == derived_key.hex()
-
-    # Exercise MVT's password and key-file entry points with the native unlock.
-    mocker.patch.object(DecryptBackup, "is_encrypted", return_value=True)
-    mocker.patch.object(
-        MVTEncryptedBackup,
-        "test_decryption",
-        MVTEncryptedBackup._read_and_unlock_keybag,
-    )
     password_decryptor = DecryptBackup(str(tmp_path))
-    password_decryptor.decrypt_with_password(password)
+    password_decryptor.decrypt_with_password(password.decode())
     password_decryptor.get_key()
     assert password_decryptor._decryption_key == derived_key.hex()
 
     key_file = tmp_path / "key.txt"
     key_file.write_text(derived_key.hex())
-    key_decryptor = DecryptBackup(str(tmp_path))
+    key_decryptor = DecryptBackup(str(tmp_path), str(tmp_path / "out"))
     key_decryptor.decrypt_with_key_file(str(key_file))
     assert key_decryptor.can_process()
     assert key_decryptor._backup.get_decryption_key() == derived_key.hex()
 
+    key_decryptor.process_backup()
+    conn = sqlite3.connect(tmp_path / "out" / "Manifest.db")
+    assert conn.execute("SELECT flags FROM Files ORDER BY flags").fetchall() == [
+        (2,),
+        (4,),
+    ]
+    conn.close()
+    assert plistlib.loads(plist_path.read_bytes()) == manifest
+
     with caplog.at_level(logging.CRITICAL, logger="mvt.ios.decrypt"):
+        key_file.write_text("00" * 32)
+        wrong_key = DecryptBackup(str(tmp_path))
+        wrong_key.decrypt_with_key_file(str(key_file))
+        assert not wrong_key.can_process()
+        assert "Key file is probably wrong" in caplog.text
+
         wrong_password = DecryptBackup(str(tmp_path))
         wrong_password.decrypt_with_password("wrong")
     assert not wrong_password.can_process()
@@ -110,9 +116,7 @@ def test_invalid_backup_folder_uses_specific_error(tmp_path, caplog):
     assert "Failed to find a valid backup" in caplog.text
 
 
-def test_extract_file_by_id_preserves_bytes_with_wrong_manifest_size(
-    mocker, tmp_path
-):
+def test_extract_file_by_id_preserves_bytes_with_wrong_manifest_size(mocker, tmp_path):
     file_id = "ab" + "1" * 38
     plaintext = b"complete decrypted content"
     inner_key = b"k" * 32
@@ -233,9 +237,7 @@ def test_process_backup_rejects_unsafe_file_ids_and_destinations(
         Path(output_filename).write_bytes(b"decrypted")
 
     backup.extract_file_by_id.side_effect = extract_file_by_id
-    decryptor = DecryptBackup(
-        str(backup_path), str(destination), max_workers=1
-    )
+    decryptor = DecryptBackup(str(backup_path), str(destination), max_workers=1)
     decryptor._backup = backup
 
     decryptor.process_backup()

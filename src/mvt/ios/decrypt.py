@@ -3,11 +3,11 @@
 # Use of this software is governed by the MVT License 1.1 that can be found at
 #   https://license.mvt.re/1.1/
 
-import binascii
 import glob
 import logging
 import os
 import os.path
+import re
 import shutil
 import sqlite3
 from concurrent.futures import (
@@ -26,14 +26,39 @@ from iphone_backup_decrypt import (
     IncorrectPassphraseError,
     NotABackupFolderError,
 )
-from iphone_backup_decrypt.utils import FilePlist
+from iphone_backup_decrypt.utils import BackupKeyBag, FilePlist
 
 from .decrypt_config import DEFAULT_DECRYPT_WORKERS, MAX_DECRYPT_WORKERS
 
 log = logging.getLogger(__name__)
 
+
 class MVTEncryptedBackup(EncryptedBackup):
     """Extract backup files by ID while MVT processes them concurrently."""
+
+    def _read_and_unlock_keybag(self):
+        try:
+            return super()._read_and_unlock_keybag()
+        except BackupNotEncryptedError:
+            # MVT already rejected readable SQLite manifests. Some encrypted
+            # backups have missing or stale IsEncrypted metadata. Let the
+            # library verify the keys and decrypted database in this case.
+            if not self._manifest_plist.get(
+                "BackupKeyBag"
+            ) or not self._manifest_plist.get("ManifestKey"):
+                raise
+            log.warning("Inconsistent IsEncrypted flag, trying the backup keybag.")
+            self.keybag = BackupKeyBag(self._manifest_plist["BackupKeyBag"])
+            if self._passphrase_key is not None:
+                self.keybag.unlock_with_key(self._passphrase_key)
+            else:
+                self.keybag.unlock_with_passphrase(self._passphrase)
+            if not self.keybag.unlocked:
+                raise IncorrectPassphraseError(
+                    "Failed to unlock backup keybag"
+                ) from None
+            self._passphrase = self._passphrase_key = None
+            return True
 
     def get_decryption_key(self):
         """Return derived key as hex string (64 chars / 32 bytes)."""
@@ -47,9 +72,7 @@ class MVTEncryptedBackup(EncryptedBackup):
         file_plist = FilePlist(file_bplist)
 
         if file_plist.encryption_key is None:
-            source_filename = os.path.join(
-                self._backup_directory, file_id[:2], file_id
-            )
+            source_filename = os.path.join(self._backup_directory, file_id[:2], file_id)
             shutil.copy2(source_filename, output_filename)
             return
 
@@ -63,6 +86,7 @@ class MVTEncryptedBackup(EncryptedBackup):
             file_plist=file_plist,
             output_filepath=output_filename,
         )
+
 
 class DecryptBackup:
     """This class provides functions to decrypt an encrypted iTunes backup
@@ -140,7 +164,10 @@ class DecryptBackup:
         :param backup_path: Path to the backup to decrypt
 
         """
-        conn = sqlite3.connect(os.path.join(backup_path, "Manifest.db"))
+        manifest = Path(backup_path) / "Manifest.db"
+        if not manifest.is_file():
+            raise FileNotFoundError(manifest)
+        conn = sqlite3.connect(f"{manifest.resolve().as_uri()}?mode=ro", uri=True)
         try:
             cur = conn.cursor()
             cur.execute("SELECT fileID FROM Files LIMIT 1;")
@@ -307,24 +334,23 @@ class DecryptBackup:
             key_bytes = handle.read()
 
         # Key should be 64 hex encoded characters (32 raw bytes)
-        if len(key_bytes) != 64:
+        if not re.fullmatch(rb"[0-9a-fA-F]{64}", key_bytes):
             log.critical(
                 "Invalid key from key file. Did you provide the correct key file?"
             )
             return
 
         try:
-            key_bytes_raw = binascii.unhexlify(key_bytes)
             self._backup = MVTEncryptedBackup(
                 backup_directory=self.backup_path,
-                passphrase_key=key_bytes_raw,
+                passphrase_key=key_bytes.decode("ascii"),
             )
             if not self.is_encrypted(self.backup_path):
                 self._backup = None
                 return
             # Eagerly trigger keybag unlock so wrong-key errors surface here.
             self._backup.test_decryption()
-        except (binascii.Error, IncorrectPassphraseError):
+        except IncorrectPassphraseError:
             self._backup = None
             log.critical("Failed to decrypt backup. Key file is probably wrong.")
         except (NotABackupFolderError, FileNotFoundError):
