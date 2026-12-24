@@ -196,6 +196,57 @@ class TestIndicators:
         if nested:
             assert ind.get_expanded_url(intermediate) == destination
 
+    @pytest.mark.parametrize("nested", [False, True])
+    @pytest.mark.parametrize(
+        ("pattern", "matches"),
+        [
+            ("[ipv4-addr:value='198.51.100.1']", True),
+            ("[ipv4-addr:value='203.0.113.1']", False),
+            ("[url:value='https://example.com/payload']", False),
+        ],
+    )
+    def test_shortened_url_to_ip_address(self, mocker, nested, pattern, matches):
+        ind = Indicators()
+        collection = ind._new_collection(name="review", file_name="review.stix2")
+        ind._process_indicator({"pattern": pattern}, collection)
+        ind.ioc_collections.append(collection)
+        original = "https://bit.ly/example"
+        intermediate = "https://t.co/example"
+        destination = "http://198.51.100.1/payload"
+        redirects = (
+            {original: intermediate, intermediate: destination}
+            if nested
+            else {original: destination}
+        )
+        mocker.patch(
+            "mvt.common.url.requests.head",
+            side_effect=lambda url, timeout: mocker.Mock(
+                status_code=302, headers={"Location": redirects[url]}
+            ),
+        )
+
+        match = ind.check_url(original)
+
+        # The destination is recorded whether or not it is a known one.
+        assert ind.get_expanded_url(original) == destination
+        assert bool(match) is matches
+        # Both forms of the link have to give the same verdict.
+        assert bool(ind.check_url(destination)) is matches
+        if match:
+            assert match.ioc.value == "198.51.100.1"
+            assert destination in match.message
+            assert (intermediate if nested else original) in match.message
+
+    def test_shortened_url_with_relative_redirect_is_not_expanded(self, mocker):
+        ind = Indicators()
+        mocker.patch(
+            "mvt.common.url.requests.head",
+            return_value=mocker.Mock(status_code=302, headers={"Location": "/login"}),
+        )
+
+        assert ind.check_url("https://bit.ly/example") is None
+        assert ind.get_expanded_url("https://bit.ly/example") is None
+
     def test_check_url_batches_preserves_order(self, indicator_file):
         ind = Indicators(log=logging)
         ind.load_indicators_files([indicator_file], load_default=False)

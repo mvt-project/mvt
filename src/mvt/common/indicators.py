@@ -421,6 +421,8 @@ class Indicators:
         # Then check the domain
         # Create an Aho-Corasick automaton from the list of urls
         domain_matcher = self.get_ioc_matcher("domains")
+        # What to search for indicators if no public domain can be parsed.
+        fallback_url = url
         try:
             # First we use the provided URL.
             orig_url = URL(url)
@@ -445,6 +447,11 @@ class Indicators:
                             message=f'Found a known suspicious URL {unshortened} shortened as {url} matching indicator "{ioc.value}" from "{ioc.name}"',
                         )
 
+                # A destination without a public domain, such as an IP address,
+                # is left to the substring match below.
+                if "://" in unshortened:
+                    fallback_url = unshortened
+
                 # Now we check for any nested URL shorteners.
                 dest_url = URL(unshortened)
                 if dest_url.check_if_shortened():
@@ -468,15 +475,20 @@ class Indicators:
         except Exception:
             # If URL parsing failed, we just try to do a simple substring
             # match.
+            if fallback_url != url:
+                self.resolved_urls[url] = fallback_url
+
             if not domain_matcher:
                 return None
 
-            for _, ioc in domain_matcher.iter(url):
-                if ioc.value.lower() in url:
-                    return IndicatorMatch(
-                        ioc=ioc,
-                        message=f'Maybe found a known suspicious domain {url} matching indicator "{ioc.value}" from "{ioc.name}"',
-                    )
+            for _, ioc in domain_matcher.iter(fallback_url):
+                if ioc.value.lower() in fallback_url:
+                    if fallback_url != url:
+                        message = f'Maybe found a known suspicious domain {fallback_url} shortened as {url} matching indicator "{ioc.value}" from "{ioc.name}"'
+                    else:
+                        message = f'Maybe found a known suspicious domain {url} matching indicator "{ioc.value}" from "{ioc.name}"'
+
+                    return IndicatorMatch(ioc=ioc, message=message)
 
             # If nothing matched, we can quit here.
             return None
