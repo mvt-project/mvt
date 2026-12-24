@@ -208,6 +208,11 @@ class TestTombstoneCrashArtifact:
 
         tombstone_artifact.check_indicators()
         assert len(tombstone_artifact.alertstore.alerts) == 1
+        assert (
+            tombstone_artifact.alertstore.alerts[0].event_time
+            == tombstone_artifact.results[0]["timestamp"]
+            != ""
+        )
 
     @pytest.mark.skip(reason="Not implemented yet")
     def test_tombtone_kernel_parsing(self):

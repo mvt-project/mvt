@@ -107,7 +107,10 @@ class TombstoneCrashArtifact(AndroidArtifact):
             ) or self.indicators.check_app_id(process.split(":", 1)[0])
             if ioc_match:
                 self.alertstore.critical(
-                    ioc_match.message, "", result, matched_indicator=ioc_match.ioc
+                    ioc_match.message,
+                    result.get("timestamp") or "",
+                    result,
+                    matched_indicator=ioc_match.ioc,
                 )
                 continue
 
@@ -122,7 +125,7 @@ class TombstoneCrashArtifact(AndroidArtifact):
                         f"Potentially suspicious crash in process '{result['process_name']}' "
                         f"running as UID '{result['uid']}' in tombstone '{result['file_name']}' at {result['timestamp']}"
                     ),
-                    "",
+                    result.get("timestamp") or "",
                     result,
                 )
 
