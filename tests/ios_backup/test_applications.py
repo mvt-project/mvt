@@ -4,25 +4,10 @@
 #   https://license.mvt.re/1.1/
 
 import plistlib
-import time
 
 import pytest
 
 from mvt.ios.modules.mixed.applications import Applications
-
-
-@pytest.fixture()
-def set_timezone(monkeypatch):
-    if not hasattr(time, "tzset"):
-        pytest.skip("The local timezone can't be changed on this platform")
-
-    def f(name):
-        monkeypatch.setenv("TZ", name)
-        time.tzset()
-
-    yield f
-    monkeypatch.undo()
-    time.tzset()
 
 
 class TestApplicationsModule:

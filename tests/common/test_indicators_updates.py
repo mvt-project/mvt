@@ -1,4 +1,5 @@
 import json
+from datetime import datetime, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -142,3 +143,45 @@ def test_refresh_uses_filesystem_case_rules(
         "current.example",
         "updated-other.example" if other_status == 200 else "cached-other.example",
     }
+
+
+@pytest.mark.parametrize("local_timezone", ["UTC0", "CET-1", "EST5"])
+def test_latest_commit_date_is_utc(
+    local_timezone, updater_and_cache, monkeypatch, set_timezone
+):
+    set_timezone(local_timezone)
+    updater, _ = updater_and_cache
+    response = SimpleNamespace(
+        status_code=200,
+        json=lambda: [{"commit": {"author": {"date": "2026-08-01T10:00:00Z"}}}],
+    )
+    monkeypatch.setattr(updates.requests, "get", lambda url, *, timeout: response)
+
+    latest_commit = updater._get_remote_file_latest_commit(
+        "owner", "repo", "main", "index.yaml"
+    )
+
+    expected = datetime(2026, 8, 1, 10, tzinfo=timezone.utc)
+    assert latest_commit == int(expected.timestamp())
+
+
+@pytest.mark.parametrize(
+    "updates_class", [updates.IndicatorsUpdates, updates.PluginUpdates]
+)
+def test_should_check_across_daylight_saving_change(
+    updates_class, monkeypatch, set_timezone
+):
+    set_timezone("CET-1CEST,M3.5.0,M10.5.0/3")
+    # Clocks went forward at 01:00 UTC on 29 March 2026.
+    latest_check = datetime(2026, 3, 28, 20, 0, tzinfo=timezone.utc).timestamp()
+    current_time = datetime(2026, 3, 29, 7, 30, tzinfo=timezone.utc).timestamp()
+
+    class FixedDatetime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls.fromtimestamp(current_time, tz)
+
+    monkeypatch.setattr(updates, "datetime", FixedDatetime)
+    monkeypatch.setattr(updates_class, "get_latest_check", lambda self: latest_check)
+
+    assert updates_class().should_check() == (False, 1)
