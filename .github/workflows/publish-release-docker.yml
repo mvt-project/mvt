@@ -35,7 +35,7 @@ jobs:
           - platform: linux/arm64
             runner: ubuntu-24.04-arm
             name: arm64
-        platform:
+        platform: &variants
           - dockerfile: "Dockerfile"
             tag-suffix: ""
           - dockerfile: "Dockerfile.ios"
@@ -58,7 +58,7 @@ jobs:
       - name: Extract metadata (tags, labels) for Docker
         id: meta
         uses: docker/metadata-action@v6
-        with:
+        with: &metadata
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
           flavor: |
             latest=false
@@ -98,7 +98,7 @@ jobs:
           name: digests-${{ matrix.platform.dockerfile }}-${{ matrix.architecture.name }}
           path: ${{ runner.temp }}/digests/*
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 7
 
   publish-manifests:
     needs: build-and-push-image
@@ -108,13 +108,7 @@ jobs:
       packages: write
     strategy:
       matrix:
-        platform:
-          - dockerfile: "Dockerfile"
-            tag-suffix: ""
-          - dockerfile: "Dockerfile.ios"
-            tag-suffix: "-ios"
-          - dockerfile: "Dockerfile.android"
-            tag-suffix: "-android"
+        platform: *variants
     steps:
       - name: Download image digests
         uses: actions/download-artifact@v4
@@ -131,17 +125,7 @@ jobs:
       - name: Extract metadata (tags, labels) for Docker
         id: meta
         uses: docker/metadata-action@v6
-        with:
-          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
-          flavor: |
-            latest=false
-          tags: |
-            type=raw,value=latest,enable={{ is_default_branch }},suffix=${{ matrix.platform.tag-suffix }}
-            type=raw,enable=${{ github.event_name == 'release' || github.ref_type == 'tag' }},value=stable,suffix=${{ matrix.platform.tag-suffix }}
-            type=raw,enable=${{ github.event_name == 'release' }},value=${{ github.event.release.tag_name }},suffix=${{ matrix.platform.tag-suffix }}
-            type=raw,enable=${{ github.ref_type == 'tag' }},value=${{ github.ref_name }},suffix=${{ matrix.platform.tag-suffix }}
-            type=sha,suffix=${{ matrix.platform.tag-suffix }}
-            type=sha,format=long,suffix=${{ matrix.platform.tag-suffix }}
+        with: *metadata
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
       - name: Publish multi-platform image
@@ -160,4 +144,10 @@ jobs:
           done
           test "${#images[@]}" -eq 2
           docker buildx imagetools create "${tag_args[@]}" "${images[@]}"
-          docker buildx imagetools inspect "${tags[0]}"
+          # BuildKit also includes attestation descriptors in the index.
+          docker buildx imagetools inspect --raw "${tags[0]}" | jq -e '
+            [.manifests[]
+             | select(.annotations["vnd.docker.reference.type"] != "attestation-manifest")
+             | "\(.platform.os)/\(.platform.architecture)"]
+            | sort == ["linux/amd64", "linux/arm64"]
+          '
