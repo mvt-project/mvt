@@ -10,6 +10,7 @@ from base64 import b64decode
 
 import pytest
 
+from mvt.common.alerts import AlertLevel
 from mvt.common.indicators import Indicators
 from mvt.common.module import run_module
 from mvt.ios.modules.mixed import sms
@@ -188,3 +189,50 @@ class TestSMSModule:
             ("sms_read", sent),
             ("sms_read", received),
         }
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "ALERT: State-sponsored attackers may be targeting your iPhone",
+            "ALERT: Apple detected a targeted mercenary spyware attack against your iPhone",
+        ],
+    )
+    def test_apple_warning_direction(self, text):
+        timestamp = "2026-01-01 10:00:00"
+        record = {"text": text, "isodate": timestamp}
+        sent = {**record, "direction": "sent"}
+        received = {**record, "direction": "received"}
+        m = SMS(results=[sent, received])
+
+        m.check_indicators()
+
+        outgoing, incoming = m.alertstore.alerts
+        assert outgoing.level == incoming.level == AlertLevel.HIGH
+        assert outgoing.event is sent
+        assert incoming.event is received
+        assert outgoing.message == (
+            f"Sent message containing Apple spyware warning text on {timestamp}"
+        )
+        assert incoming.message == (
+            f"Apple warning about state-sponsored attack received on {timestamp}"
+        )
+
+    def test_sent_warning_still_matches_url(self, indicator_file):
+        record = {
+            "text": "ALERT: State-sponsored attackers may be targeting your iPhone "
+            "http://example.com/thisisbad",
+            "links": ["http://example.com/thisisbad"],
+            "direction": "sent",
+            "isodate": "2026-01-01 10:00:00",
+        }
+        m = SMS(results=[record])
+        ind = Indicators(log=logging.getLogger())
+        ind.parse_stix2(indicator_file)
+        m.indicators = ind
+
+        m.check_indicators()
+
+        warning, match = m.alertstore.alerts
+        assert warning.level == AlertLevel.HIGH
+        assert match.level == AlertLevel.CRITICAL
+        assert match.event is record
