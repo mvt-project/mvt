@@ -243,7 +243,11 @@ def parse_sms_file(data):
             message_links = check_for_links(entry["body"])
 
         entry["isodate"] = convert_unix_to_iso(int(entry["date"]) / 1000)
-        entry["direction"] = "sent" if int(entry["date_sent"]) else "received"
+        date_sent = entry.get("date_sent")
+        if date_sent is None:
+            entry["direction"] = "unknown"
+        else:
+            entry["direction"] = "sent" if int(date_sent) else "received"
 
         # Extract links from the body
         if message_links or (body or "").strip() == "":
