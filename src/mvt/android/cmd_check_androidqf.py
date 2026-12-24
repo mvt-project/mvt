@@ -531,6 +531,7 @@ class CmdAndroidCheckAndroidQF(Command):
                 custom_modules=self.custom_modules,
                 module_name=self.module_name,
             )
+            cmd.saved_outputs = self.saved_outputs
             cmd.from_zip(bugreport)
             cmd.run()
 
@@ -563,6 +564,7 @@ class CmdAndroidCheckAndroidQF(Command):
             custom_modules=self.custom_modules,
             module_name=self.module_name,
         )
+        cmd.saved_outputs = self.saved_outputs
         try:
             cmd.from_ab(backup)
         except InvalidAndroidBackup as exc:
@@ -650,6 +652,7 @@ class CmdAndroidCheckAndroidQF(Command):
                 custom_modules=self.custom_modules,
                 module_name=self.module_name,
             )
+            cmd.saved_outputs = self.saved_outputs
             cmd.run()
 
             self.timeline.extend(cmd.timeline)

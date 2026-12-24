@@ -18,6 +18,10 @@ from mvt.android.cli import check_androidqf
 from mvt.android.cmd_check_androidqf import CmdAndroidCheckAndroidQF
 from mvt.android.modules.androidqf import ANDROIDQF_MODULES
 from mvt.android.modules.androidqf.aqf_log_timestamps import AQFLogTimestamps
+from mvt.android.modules.backup import BACKUP_MODULES
+from mvt.android.modules.bugreport import BUGREPORT_MODULES
+from mvt.android.modules.bugreport.mounts import Mounts as BugReportMounts
+from mvt.android.modules.intrusion_logs import INTRUSION_LOGS_MODULES
 from mvt.common.config import settings
 
 from .utils import get_artifact_folder
@@ -656,3 +660,61 @@ class TestAndroidQFHashesVerification:
 
         assert any("no entries" in msg for msg in self._warnings(caplog))
         assert not self._passed(caplog)
+
+
+@pytest.fixture()
+def acquisition_with_mounts(tmp_path):
+    """An acquisition whose bugreport contains no mount information."""
+    acquisition = tmp_path / "acquisition"
+    acquisition.mkdir()
+    (acquisition / "mounts.json").write_text(
+        json.dumps(["/dev/block/dm-1 on /system type ext4 (rw,seclabel)"]),
+        encoding="utf-8",
+    )
+    with zipfile.ZipFile(acquisition / "bugreport.zip", "w") as bugreport:
+        bugreport.writestr("dumpstate.txt", "")
+    return acquisition
+
+
+def test_empty_bugreport_mounts_keep_androidqf_mounts(
+    acquisition_with_mounts, tmp_path
+):
+    output = tmp_path / "output"
+
+    CmdAndroidCheckAndroidQF(
+        target_path=str(acquisition_with_mounts), results_path=str(output)
+    ).run()
+
+    mounts = json.loads((output / "mounts.json").read_text(encoding="utf-8"))
+    assert [mount["mount_point"] for mount in mounts] == ["/system"]
+    assert (output / "mounts_detected.json").is_file()
+
+
+def test_sub_command_module_keeps_files_of_androidqf_module(
+    acquisition_with_mounts, tmp_path, monkeypatch
+):
+    # Custom modules can still share a slug with a module of another command.
+    monkeypatch.setattr(BugReportMounts, "slug", "mounts")
+    output = tmp_path / "output"
+    output.mkdir()
+    (output / "mounts.json").write_text('["previous run"]', encoding="utf-8")
+
+    CmdAndroidCheckAndroidQF(
+        target_path=str(acquisition_with_mounts), results_path=str(output)
+    ).run()
+
+    mounts = json.loads((output / "mounts.json").read_text(encoding="utf-8"))
+    assert [mount["mount_point"] for mount in mounts] == ["/system"]
+
+
+def test_modules_run_by_check_androidqf_have_unique_slugs():
+    modules = {
+        *ANDROIDQF_MODULES,
+        *BACKUP_MODULES,
+        *BUGREPORT_MODULES,
+        *INTRUSION_LOGS_MODULES,
+    }
+
+    slugs = [module.get_slug() for module in modules]
+
+    assert len(slugs) == len(set(slugs))

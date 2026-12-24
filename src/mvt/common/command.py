@@ -87,6 +87,9 @@ class Command:
         # This list will contain all executed modules.
         # We can use this to reference e.g. self.executed[0].results.
         self.executed: list[MVTModule] = []
+        # Which module wrote each output file during this run. Sub-commands
+        # share it, because they save to the same folder.
+        self.saved_outputs: dict[str, MVTModule] = {}
         self.hashes = hashes
         self.hash_values: list[dict[str, Any]] = []
         self.timeline: ModuleTimeline = []
@@ -788,6 +791,7 @@ class Command:
                 module_options=self.module_options,
                 log=module_logger,
             )
+            m.saved_outputs = self.saved_outputs
             # Dependencies are keyed by the module class they declare, even
             # when it was replaced, so that a module asking for the results
             # of a replaced module receives those of its replacement.

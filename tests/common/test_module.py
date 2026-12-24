@@ -61,3 +61,18 @@ def test_module_cannot_overwrite_an_input_file(
         operation(module)
 
     assert source.read_text() == '["source evidence"]'
+
+
+def test_module_keeps_files_saved_by_another_module_of_the_same_run(tmp_path):
+    saved_outputs: dict[str, MVTModule] = {}
+    first = MVTModule(results_path=str(tmp_path), results=[{"found": True}])
+    first.saved_outputs = saved_outputs
+    first.alertstore.critical("Finding", "", first.results[0])
+    first.save_to_json()
+    second = MVTModule(results_path=str(tmp_path))
+    second.saved_outputs = saved_outputs
+
+    second.save_to_json()
+
+    assert (tmp_path / "mvt_module.json").is_file()
+    assert (tmp_path / "mvt_module_detected.json").is_file()

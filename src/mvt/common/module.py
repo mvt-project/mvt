@@ -112,6 +112,9 @@ class MVTModule:
         self.timeline: ModuleTimeline = []
         self.url_results: list[URLResult] = []
         self.dependency_modules: Dict[type["MVTModule"], "MVTModule"] = {}
+        # Which module wrote each output file. Commands share one dict between
+        # all the modules of a run, including those of their sub-commands.
+        self.saved_outputs: Dict[str, "MVTModule"] = {}
 
     def get_dependency_results(
         self, module_class: type["MVTModule"]
@@ -157,7 +160,12 @@ class MVTModule:
         )
 
     def _clear_saved_results(self) -> None:
-        """Remove only this module's output from a previous extraction."""
+        """Remove only this module's output from a previous extraction.
+
+        Files another module saved during the current run are kept, so that a
+        module without results does not delete those of a module sharing its
+        slug.
+        """
         if not self.results_path:
             return
 
@@ -167,8 +175,11 @@ class MVTModule:
         validate_output_paths(self.target_path, self.results_path, output_names)
         validate_output_paths(self.file_path, self.results_path, output_names)
         for name in output_names:
+            if self.saved_outputs.get(name, self) is not self:
+                continue
             path = Path(self.results_path) / name
             path.unlink(missing_ok=True)
+            self.saved_outputs.pop(name, None)
 
     def save_to_json(self) -> None:
         if not self.results_path:
@@ -190,6 +201,7 @@ class MVTModule:
                 ]
             results_file_name = f"{name}.json"
             results_json_path = os.path.join(self.results_path, results_file_name)
+            self.saved_outputs[results_file_name] = self
             with open(results_json_path, "w", encoding="utf-8") as handle:
                 try:
                     json.dump(
@@ -206,6 +218,7 @@ class MVTModule:
         if self.alertstore.alerts:
             detected_file_name = f"{name}_detected.json"
             detected_json_path = os.path.join(self.results_path, detected_file_name)
+            self.saved_outputs[detected_file_name] = self
             with open(detected_json_path, "w", encoding="utf-8") as handle:
                 json.dump(
                     self.alertstore.as_json(), handle, indent=4, cls=CustomJSONEncoder
