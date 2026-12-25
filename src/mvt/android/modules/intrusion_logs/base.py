@@ -131,7 +131,10 @@ class IntrusionLogsModule(MVTModule):
 
             if item.suffix.lower() == ".txt":
                 self.il_files.append(
-                    (f"{prefix}{item.name}", item.read_text(errors="ignore"))
+                    (
+                        f"{prefix}{item.name}",
+                        item.read_text(encoding="utf-8", errors="ignore"),
+                    )
                 )
 
             elif item.suffix.lower() == ".zip":
