@@ -3,6 +3,7 @@
 # Use of this software is governed by the MVT License 1.1 that can be found at
 #   https://license.mvt.re/1.1/
 
+import datetime
 import fnmatch
 import logging
 import os
@@ -11,6 +12,7 @@ from typing import List, Optional
 
 from mvt.common.module import MVTModule
 from mvt.common.module_types import ModuleResults
+from mvt.common.utils import get_zoneinfo_or_utc
 
 
 class AndroidQFModule(MVTModule):
@@ -81,7 +83,9 @@ class AndroidQFModule(MVTModule):
         from mvt.android.artifacts.getprop import GetProp
 
         properties_artifact = GetProp()
-        prop_data = self._get_file_content(get_prop_files[0]).decode("utf-8")
+        prop_data = self._get_file_content(get_prop_files[0]).decode(
+            "utf-8", errors="ignore"
+        )
         properties_artifact.parse(prop_data)
         timezone = properties_artifact.get_device_timezone()
         if timezone:
@@ -93,6 +97,13 @@ class AndroidQFModule(MVTModule):
             "Some timestamps and timeline data may be incorrect."
         )
         return None
+
+    def _get_zoneinfo(self) -> datetime.tzinfo:
+        """Return the device timezone, or UTC if it is unknown."""
+        name = self._get_device_timezone()
+        if not name:
+            self.log.warning("Unable to determine device timezone, using UTC")
+        return get_zoneinfo_or_utc(name, self.log)
 
     def _get_file_content(self, file_path):
         if self.archive:
