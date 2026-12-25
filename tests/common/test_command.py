@@ -892,3 +892,5 @@ def test_info_date_is_utc(local_timezone, tmp_path, set_timezone):
     date = datetime.strptime(info["date"], "%Y-%m-%d %H:%M:%S.%f")
     age = datetime.now(timezone.utc) - date.replace(tzinfo=timezone.utc)
     assert timedelta(0) <= age < timedelta(minutes=5)
+    # Only commands with a versioned output contract state one.
+    assert "output_schema_version" not in info
