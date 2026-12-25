@@ -9,6 +9,10 @@ ruff:
 mypy:
 	$(UV) run mypy
 
+.PHONY: ty
+ty:
+	$(UV) run --locked --with ty==1.0.0 ty check src
+
 test:
 	$(UV) run pytest
 
