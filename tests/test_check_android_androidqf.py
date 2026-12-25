@@ -63,6 +63,45 @@ def test_androidqf_property_detection_across_layouts(
     assert command.alertstore.alerts[0].event == module.results[1]
 
 
+@pytest.mark.parametrize(
+    "properties",
+    ["", "[persist.sys.timezone]: [Africa/Nairobi]\n"],
+    ids=["bugreport-without-timezone", "bugreport-with-another-timezone"],
+)
+def test_androidqf_timezone_is_passed_to_the_bugreport(tmp_path, properties):
+    acquisition = tmp_path / "acquisition"
+    acquisition.mkdir()
+    (acquisition / "getprop.txt").write_text("[persist.sys.timezone]: [Europe/Paris]\n")
+    tombstone = os.path.join(
+        get_artifact_folder(), "android_data/bugreport/FS/data/tombstones/tombstone_00"
+    )
+    with zipfile.ZipFile(acquisition / "bugreport.zip", "w") as archive:
+        archive.writestr("main_entry.txt", "dumpstate.txt")
+        archive.writestr(
+            "dumpstate.txt",
+            "------ SYSTEM PROPERTIES (getprop) ------\n" + properties,
+        )
+        entry = zipfile.ZipInfo(
+            "FS/data/tombstones/tombstone_00", date_time=(2023, 3, 10, 11, 38, 10)
+        )
+        with open(tombstone, "rb") as handle:
+            archive.writestr(entry, handle.read())
+
+    results_path = tmp_path / "results"
+    command = CmdAndroidCheckAndroidQF(
+        target_path=str(acquisition),
+        results_path=str(results_path),
+        disable_version_check=True,
+        disable_indicator_check=True,
+    )
+    command.run()
+
+    (record,) = json.loads((results_path / "tombstones.json").read_text())
+    # 11:38:10 in Paris is 10:38:10 UTC.
+    assert record["file_timestamp"] == "2023-03-10 11:38:10.000000"
+    assert record["file_timestamp_utc"] == "2023-03-10 10:38:10.000000"
+
+
 class TestCheckAndroidqfCommand:
     @pytest.mark.parametrize("use_zip", [False, True], ids=["folder", "zip"])
     def test_androidqf_process_list_and_log_files(self, tmp_path, use_zip):

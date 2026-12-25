@@ -64,7 +64,12 @@ class ConfigurationProfiles(IOSExtraction):
 
         for result in self.results:
             if result["plist"].get("PayloadUUID"):
-                payload_content = result["plist"]["PayloadContent"][0]
+                # The display name is optional in a configuration profile.
+                profile_name = (
+                    result["plist"].get("PayloadDisplayName")
+                    or result["plist"].get("PayloadIdentifier")
+                    or "unnamed"
+                )
 
                 # Alert on any known malicious configuration profiles in the
                 # indicator list.
@@ -72,7 +77,7 @@ class ConfigurationProfiles(IOSExtraction):
                     result["plist"]["PayloadUUID"]
                 )
                 if ioc_match:
-                    warning_message = f'Found a known malicious configuration profile "{result["plist"]["PayloadDisplayName"]}" with UUID "{result["plist"]["PayloadUUID"]}"'
+                    warning_message = f'Found a known malicious configuration profile "{profile_name}" with UUID "{result["plist"]["PayloadUUID"]}"'
                     self.alertstore.critical(
                         warning_message,
                         result.get("install_date") or "",
@@ -83,12 +88,18 @@ class ConfigurationProfiles(IOSExtraction):
 
                 # Highlight suspicious configuration profiles which may be used
                 # to hide notifications.
-                if payload_content["PayloadType"] in ["com.apple.notificationsettings"]:
-                    warning_message = f'Found a potentially suspicious configuration profile "{result["plist"]["PayloadDisplayName"]}" with payload type {payload_content["PayloadType"]}'
-                    self.alertstore.medium(
-                        warning_message, result.get("install_date") or "", result
-                    )
-                    continue
+                for payload_content in result["plist"].get("PayloadContent") or []:
+                    if not isinstance(payload_content, dict):
+                        continue
+                    if (
+                        payload_content.get("PayloadType")
+                        == "com.apple.notificationsettings"
+                    ):
+                        warning_message = f'Found a potentially suspicious configuration profile "{profile_name}" with payload type {payload_content["PayloadType"]}'
+                        self.alertstore.medium(
+                            warning_message, result.get("install_date") or "", result
+                        )
+                        break
 
     @staticmethod
     def _b64encode_key(d: dict, key: str) -> None:
