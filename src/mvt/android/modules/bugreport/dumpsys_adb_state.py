@@ -97,6 +97,14 @@ class DumpsysADBState(DumpsysADBArtifact, BugReportModule):
         except (OSError, OverflowError, TypeError, ValueError):
             return None
 
+    def _event_time(self, last_connected: Optional[datetime.datetime]) -> str:
+        """Alert time on the device's clock, or in UTC if its timezone is unknown."""
+        device_timezone = self._device_timezone()
+        if last_connected and device_timezone:
+            local_time = last_connected.astimezone(device_timezone)
+            return convert_datetime_to_iso(local_time.replace(tzinfo=None))
+        return convert_datetime_to_iso(last_connected)
+
     def _trusted_keys(self) -> list[dict]:
         """Return unique trusted keys, preferring keystore connection metadata."""
         trusted_keys = []
@@ -139,9 +147,7 @@ class DumpsysADBState(DumpsysADBArtifact, BugReportModule):
             last_connected = self._parse_last_connected(
                 trusted_key.get("last_connected")
             )
-            event_time = (
-                convert_datetime_to_iso(last_connected) if last_connected else ""
-            )
+            event_time = self._event_time(last_connected)
 
             if not self._is_valid_key(key):
                 self.alertstore.low(
