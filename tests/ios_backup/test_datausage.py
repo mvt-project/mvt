@@ -4,11 +4,15 @@
 #   https://license.mvt.re/1.1/
 
 import logging
+import shutil
+import sqlite3
+
+import pytest
 
 from mvt.common.indicators import Indicators
 from mvt.common.module import run_module
 from mvt.common.alerts import AlertLevel
-from mvt.ios.modules.mixed.net_datausage import Datausage
+from mvt.ios.modules.mixed.net_datausage import DATAUSAGE_BACKUP_IDS, Datausage
 
 from ..utils import get_ios_backup_folder
 
@@ -48,3 +52,26 @@ class TestDatausageModule:
         assert all(
             "matched_indicator" not in alert["event"] for alert in serialized_alerts
         )
+
+    @pytest.mark.parametrize("has_wifi_columns", [True, False])
+    def test_live_usage_without_process(self, tmp_path, has_wifi_columns):
+        """A usage record without a process must not hide the processes which
+        have no usage record."""
+        file_id = DATAUSAGE_BACKUP_IDS[0]
+        db_path = tmp_path / file_id
+        shutil.copyfile(f"{get_ios_backup_folder()}/{file_id[:2]}/{file_id}", db_path)
+        conn = sqlite3.connect(db_path)
+        conn.execute(
+            "INSERT INTO ZLIVEUSAGE (ZHASPROCESS, ZTIMESTAMP) VALUES (NULL, 588700000)"
+        )
+        if not has_wifi_columns:
+            conn.execute("ALTER TABLE ZLIVEUSAGE DROP COLUMN ZWIFIIN")
+            conn.execute("ALTER TABLE ZLIVEUSAGE DROP COLUMN ZWIFIOUT")
+        process_ids = {row[0] for row in conn.execute("SELECT Z_PK FROM ZPROCESS")}
+        conn.commit()
+        conn.close()
+
+        m = Datausage(file_path=str(db_path))
+        m._extract_net_data()
+
+        assert {r["proc_id"] for r in m.results if r["proc_id"]} == process_ids
