@@ -11,7 +11,7 @@ from mvt.common.module_types import (
     ModuleResults,
     ModuleSerializedResult,
 )
-from mvt.common.utils import convert_mactime_to_iso
+from mvt.common.utils import check_for_links, convert_mactime_to_iso
 
 from ..base import IOSExtraction
 
@@ -67,7 +67,13 @@ class Calendar(IOSExtraction):
         return records
 
     def check_indicators(self) -> None:
-        for result in self.results:
+        url_matches = [None] * len(self.results)
+        if self.indicators:
+            url_matches = self.indicators.check_url_batches(
+                [result.get("links") for result in self.results]
+            )
+
+        for result, url_match in zip(self.results, url_matches):
             # The start date is set by whoever sent the invitation, and known
             # exploits used backdated events. Prefer the dates recorded when the
             # event was created or changed to place the alert in time.
@@ -87,6 +93,15 @@ class Calendar(IOSExtraction):
                         matched_indicator=ioc_match.ioc,
                     )
                     continue
+
+            if url_match:
+                self.alertstore.critical(
+                    url_match.message,
+                    event_time,
+                    result,
+                    matched_indicator=url_match.ioc,
+                )
+                continue
 
             # Custom check for Quadream exploit
             if result["summary"] == "Meeting" and result["description"] == "Notes":
@@ -146,6 +161,13 @@ class Calendar(IOSExtraction):
                 else:
                     entry[names[index]] = value
 
+            entry["links"] = list(
+                dict.fromkeys(
+                    link
+                    for field in ("url", "summary", "description")
+                    for link in check_for_links(entry[field] or "")
+                )
+            )
             self.results.append(entry)
 
         cur.close()
