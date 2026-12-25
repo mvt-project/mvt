@@ -14,6 +14,7 @@ import pytest
 from mvt.common.log import MVTLogHandler
 from mvt.common.utils import (
     CustomJSONEncoder,
+    check_for_links,
     convert_chrometime_to_datetime,
     convert_datetime_to_iso,
     convert_datetime_to_local_iso,
@@ -103,6 +104,64 @@ class TestDateConversions:
             )
             == "2024-09-30 09:21:20.000000"
         )
+
+
+URL = "https://evil.com/a"
+
+
+class TestCheckForLinks:
+    @pytest.mark.parametrize(
+        "text",
+        [
+            URL,
+            f"See ({URL}).",
+            f"Go to {URL}.",
+            f"Go to {URL}, now",
+            f"Look at {URL}!!!",
+            f"Is it {URL}?",
+            f"This is {URL}: open it",
+            f"Wait for {URL}\u2026",
+            f"\u201c{URL}\u201d",
+            f"\u201e{URL}\u201c.",
+            f"\u2018{URL}\u2019",
+            f"\u00ab{URL}\u00bb",
+            f"'{URL}', see you there",
+            f"<{URL}>",
+            f"[Click here]({URL}).",
+            f'<a href="{URL}">Click here</a>',
+            f'{{"url":"{URL}"}}',
+            f'{{"url":"{URL}","method":"GET"}}',
+            f'{{\\"url\\":\\"{URL}\\"}}',
+            f"{{'url': ['{URL}']}}",
+        ],
+    )
+    def test_text_around_url(self, text):
+        assert check_for_links(text) == [URL]
+
+    @pytest.mark.parametrize(
+        "url",
+        [
+            f"{URL}_(1)",
+            "http://[2001:db8::1]",
+            f"{URL}?a=1&b[]=2#c",
+            f"{URL}/?q=what?&t=1:2!3",
+            f"{URL}/",
+            "HTTPS://EVIL.COM/A",
+        ],
+    )
+    def test_url_is_unchanged(self, url):
+        assert check_for_links(url) == [url]
+        assert check_for_links(f"({url}).") == [url]
+
+    @pytest.mark.parametrize(
+        "text", [f'["{URL}/1","{URL}/2"]', f"{URL}/1\n{URL}/2.", f"<{URL}/1><{URL}/2>"]
+    )
+    def test_multiple_urls(self, text):
+        assert check_for_links(text) == [f"{URL}/1", f"{URL}/2"]
+
+    @pytest.mark.parametrize("text", ["", "evil.com/a", "https://", "https://..."])
+    def test_no_url(self, text):
+        assert check_for_links(text) == []
 
 
 class TestHashes:
