@@ -136,7 +136,7 @@ def test_refresh_uses_filesystem_case_rules(
     )
 
     assert updater.update() is True
-    assert updater.get_latest_update() > 0
+    assert (updater.get_latest_update() > 0) == (other_status == 200)
 
     assert legacy.exists() == shared_file
     loaded = indicators.Indicators()
@@ -216,6 +216,32 @@ def test_update_reports_failure_when_every_download_fails(
 
     assert updater.update() is False
     assert updater.get_latest_update() == 0
+
+
+def test_partial_download_failure_keeps_latest_update_timestamp(
+    updater_and_cache, monkeypatch
+):
+    updater, cache = updater_and_cache
+    ok_url = "https://tools.example/ok.stix2"
+    bad_url = "https://tools.example/bad.stix2"
+    cached_bad = cache / "tools.example_bad.stix2"
+    cached_bad.write_text(_bundle("cached.example"), encoding="utf-8")
+    Path(updater.latest_update_path).write_text("123", encoding="utf-8")
+    _mock_downloads(
+        monkeypatch,
+        updater,
+        {
+            ok_url: SimpleNamespace(status_code=200, text=_bundle("fresh.example")),
+            bad_url: SimpleNamespace(status_code=503, text=""),
+        },
+    )
+
+    assert updater.update() is True
+    assert (cache / "tools.example_ok.stix2").read_text(encoding="utf-8") == _bundle(
+        "fresh.example"
+    )
+    assert cached_bad.read_text(encoding="utf-8") == _bundle("cached.example")
+    assert updater.get_latest_update() == 123
 
 
 @pytest.mark.parametrize("platform", ["mvt", "android", "ios"])

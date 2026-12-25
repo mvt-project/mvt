@@ -641,6 +641,14 @@ class IndicatorsUpdates:
             log.error("None of the %d indicator files could be downloaded", len(feeds))
             return False
 
+        if downloaded < len(feeds):
+            log.warning(
+                "Downloaded %d of %d indicator files, keeping the last update timestamp",
+                downloaded,
+                len(feeds),
+            )
+            return True
+
         self.set_latest_update()
         return True
 
