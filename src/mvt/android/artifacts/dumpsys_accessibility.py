@@ -98,6 +98,8 @@ class DumpsysAccessibilityArtifact(AndroidArtifact):
             user_match = re.search(r"attributes:\{id=(\d+)", line)
             if user_match:
                 user_id = int(user_match.group(1))
+                # A section never continues into the next user.
+                state = None
 
             count_match = re.search(r"installedServiceCount=(\d+)", line)
             if count_match:

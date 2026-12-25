@@ -53,6 +53,13 @@ class TestShortcutsModule:
             {"WFTextActionText": f"{URL}\nSee you there"},
             {"WFTextActionText": f"'{URL}', see you there"},
             {"WFData": f"{URL}\nSee you there".encode()},
+            {"WFTextActionText": f'{{"url":"{URL}"}}'},
+            {"WFTextActionText": f'{{"url":"{URL}","method":"GET"}}'},
+            {"WFTextActionText": f'{{\\"url\\":\\"{URL}\\"}}'},
+            {"WFTextActionText": f"{{'url': ['{URL}']}}"},
+            {"WFTextActionText": f"[Click here]({URL})."},
+            {"WFTextActionText": f"<{URL}>"},
+            {"WFTextActionText": f'<a href="{URL}">Click here</a>'},
         ],
     )
     def test_url_of_action(self, run_shortcuts, indicators_factory, parameters):
@@ -71,6 +78,28 @@ class TestShortcutsModule:
 
         assert m.results[0]["action_urls"] == [URL]
         assert len(m.alertstore.alerts) == 1
+
+    @pytest.mark.parametrize(
+        "text, urls",
+        [
+            (f'["{URL}/1","{URL}/2"]', [f"{URL}/1", f"{URL}/2"]),
+            (f"({URL}_(1))", [f"{URL}_(1)"]),
+            ("http://[2001:db8::1]", ["http://[2001:db8::1]"]),
+            (f"{URL}?a=1&b[]=2#c", [f"{URL}?a=1&b[]=2#c"]),
+        ],
+        ids=["json_list", "brackets_in_path", "ipv6", "query"],
+    )
+    def test_urls_in_text(self, run_shortcuts, text, urls):
+        m = run_shortcuts(
+            [
+                {
+                    "WFWorkflowActionIdentifier": "is.workflow.actions.gettext",
+                    "WFWorkflowActionParameters": {"WFTextActionText": text},
+                }
+            ]
+        )
+
+        assert m.results[0]["action_urls"] == urls
 
     def test_action_without_parameters(self, run_shortcuts):
         m = run_shortcuts(
