@@ -28,7 +28,6 @@ DUMPSTATE_ENTRY_POINTS = ("main_entry.txt", "dumpState_*.log", "*/dumpsys.txt")
 
 _DUMPSTATE_BYTES_CACHE_KEY = ("android_bugreport", "dumpstate", "bytes")
 _DUMPSTATE_SECTIONS_CACHE_KEY = ("android_bugreport", "dumpstate", "sections")
-_SYSTEM_PROPERTIES_SECTION = b"------ SYSTEM PROPERTIES"
 _DUMPSYS_SEPARATORS = {
     b"DUMP OF SERVICE accessibility:",
     b"DUMP OF SERVICE adb:",
@@ -41,7 +40,6 @@ _DUMPSYS_SEPARATORS = {
 _DUMPSTATE_DELIMITER = (
     b"------------------------------------------------------------------------------"
 )
-_GETPROP_LINE_RE = re.compile(rb"\[(.+?)\]: \[(.+?)\]")
 
 
 class BugReportModule(MVTModule):
@@ -151,24 +149,14 @@ class BugReportModule(MVTModule):
             section_lines: dict[bytes, list[bytes]] = {
                 separator: [] for separator in _DUMPSYS_SEPARATORS
             }
-            section_lines[_SYSTEM_PROPERTIES_SECTION] = []
             current_section = None
             completed_sections = set()
-            in_system_properties = False
             content = self._get_dumpstate_file()
 
             if content:
                 for raw_line in io.BytesIO(content):
                     line = raw_line.rstrip(b"\r\n")
                     stripped = line.strip()
-
-                    if stripped.startswith(_SYSTEM_PROPERTIES_SECTION):
-                        in_system_properties = True
-                    elif in_system_properties:
-                        if stripped == b"------":
-                            in_system_properties = False
-                        elif _GETPROP_LINE_RE.search(line):
-                            section_lines[_SYSTEM_PROPERTIES_SECTION].append(line)
 
                     if stripped in _DUMPSYS_SEPARATORS:
                         if current_section is not None:
@@ -195,13 +183,14 @@ class BugReportModule(MVTModule):
             return sections
 
     def _get_dumpsys_section_bytes(self, separator: bytes) -> Optional[bytes]:
+        content = self._get_dumpstate_file()
+        if not content:
+            return None
+
         sections = self._get_dumpstate_sections()
         if separator in sections:
             return sections[separator]
 
-        content = self._get_dumpstate_file()
-        if not content:
-            return None
         return AndroidArtifact.extract_dumpsys_section(content, separator, binary=True)
 
     def _get_dumpsys_section(
@@ -238,11 +227,12 @@ class BugReportModule(MVTModule):
             if cache_key in self.resource_cache:
                 return self.resource_cache[cache_key]
 
-            sections = self._get_dumpstate_sections()
-            section_bytes = sections.get(_SYSTEM_PROPERTIES_SECTION)
+            content = self._get_dumpstate_file()
             section = (
-                section_bytes.decode("utf-8", errors=errors)
-                if section_bytes is not None
+                self.extract_command_section(
+                    content.decode("utf-8", errors=errors), "------ SYSTEM PROPERTIES"
+                )
+                if content
                 else None
             )
             self.resource_cache[cache_key] = section

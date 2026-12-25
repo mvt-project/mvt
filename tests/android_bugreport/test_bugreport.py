@@ -3,12 +3,15 @@
 # Use of this software is governed by the MVT License 1.1 that can be found at
 #   https://license.mvt.re/1.1/
 
+import logging
 import os
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
 from pathlib import Path
 from unittest.mock import MagicMock
+
+import pytest
 
 from mvt.android.modules.bugreport.base import BugReportModule
 from mvt.android.modules.bugreport.dumpsys_appops import DumpsysAppops
@@ -173,3 +176,35 @@ class TestBugreportAnalysis:
             "[persist.sys.timezone]: [Europe/Berlin]"
         )
         archive.open.assert_called_once_with("dumpState_test.log")
+
+    def test_system_properties_end_with_their_section(self):
+        dumpstate = (
+            b"------ SYSTEM PROPERTIES (getprop) ------\n"
+            b"[ro.build.id]: [TEST]\n"
+            b"------ 0.01s was the duration of 'OTHER' ------\n"
+            b"[ro.product.model]: [Phone]\n"
+            b"------ SYSTEM LOG (logcat) ------\n"
+            b"[not.a.property]: [logged by an app]\n"
+        )
+        archive = MagicMock()
+        archive.open.side_effect = lambda _: BytesIO(dumpstate)
+        module = DumpsysGetProp()
+        module.from_zip(archive, ["dumpState_test.log"])
+
+        module.run()
+
+        assert [result["name"] for result in module.results] == [
+            "ro.build.id",
+            "ro.product.model",
+        ]
+
+    @pytest.mark.parametrize("module_class", [DumpsysPackages, DumpsysGetProp])
+    def test_missing_dumpstate_is_reported(self, module_class, caplog):
+        module = module_class()
+        module.from_zip(MagicMock(), ["unrelated.txt"])
+
+        with caplog.at_level(logging.ERROR):
+            module.run()
+
+        assert "Unable to find dumpstate file" in caplog.text
+        assert module.results == []
