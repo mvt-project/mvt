@@ -15,6 +15,7 @@ from mvt.android.cmd_check_intrusion_logs import CmdAndroidCheckIntrusionLogs
 from mvt.android.modules.intrusion_logs.base import IntrusionLogsModule
 from mvt.android.modules.intrusion_logs.security_event import SecurityEvent
 from mvt.common.alerts import AlertLevel
+from mvt.common.indicators import Indicators
 
 
 def _write_ndjson(path, records):
@@ -610,3 +611,31 @@ def test_security_heuristics_fire_when_no_indicators_loaded():
 
     assert len(alerts) == 2
     assert all(alert.level == AlertLevel.MEDIUM for alert in alerts)
+
+
+@pytest.mark.parametrize(
+    "process, alerts",
+    [
+        ("com.example.spy", 1),
+        ("com.example.spy:push", 1),
+        ("com.example.webview:com.example.spy:0", 1),
+        ("com.example.spyglass:push", 0),
+    ],
+)
+def test_process_start_matches_the_package_of_the_process(
+    indicator_file, process, alerts
+):
+    module = SecurityEvent(
+        results=[
+            {
+                "timestamp": "2023-11-14 22:13:20.000000",
+                "app_process_start": {"process": process, "uid": 10000, "pid": 1234},
+            }
+        ]
+    )
+    module.indicators = Indicators(log=logging.getLogger())
+    module.indicators.parse_stix2(indicator_file)
+    module.indicators.ioc_collections[0]["app_ids"].append("com.example.spy")
+    module.check_indicators()
+
+    assert len(module.alertstore.alerts) == alerts
