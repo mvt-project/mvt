@@ -421,6 +421,8 @@ class Indicators:
         # Then check the domain
         # Create an Aho-Corasick automaton from the list of urls
         domain_matcher = self.get_ioc_matcher("domains")
+        # What to search for indicators if no public domain can be parsed.
+        fallback_url = url
         try:
             # First we use the provided URL.
             orig_url = URL(url)
@@ -434,6 +436,21 @@ class Indicators:
                 if unshortened is None:
                     self.log.warning("Unable to unshorten URL %s", url)
                     return None
+
+                # Exact URL indicators apply to the destination too, including
+                # URLs whose host cannot be parsed as a public domain.
+                for ioc in self.get_iocs("urls"):
+                    if ioc.value == unshortened:
+                        self.resolved_urls[url] = unshortened
+                        return IndicatorMatch(
+                            ioc=ioc,
+                            message=f'Found a known suspicious URL {unshortened} shortened as {url} matching indicator "{ioc.value}" from "{ioc.name}"',
+                        )
+
+                # A destination without a public domain, such as an IP address,
+                # is left to the substring match below.
+                if "://" in unshortened:
+                    fallback_url = unshortened
 
                 # Now we check for any nested URL shorteners.
                 dest_url = URL(unshortened)
@@ -458,14 +475,27 @@ class Indicators:
         except Exception:
             # If URL parsing failed, we just try to do a simple substring
             # match.
-            for _, ioc in domain_matcher.iter(url):
-                if ioc.value.lower() in url:
-                    return IndicatorMatch(
-                        ioc=ioc,
-                        message=f'Maybe found a known suspicious domain {url} matching indicator "{ioc.value}" from "{ioc.name}"',
-                    )
+            if fallback_url != url:
+                self.resolved_urls[url] = fallback_url
+
+            if not domain_matcher:
+                return None
+
+            for _, ioc in domain_matcher.iter(fallback_url):
+                if ioc.value.lower() in fallback_url:
+                    if fallback_url != url:
+                        message = f'Maybe found a known suspicious domain {fallback_url} shortened as {url} matching indicator "{ioc.value}" from "{ioc.name}"'
+                    else:
+                        message = f'Maybe found a known suspicious domain {url} matching indicator "{ioc.value}" from "{ioc.name}"'
+
+                    return IndicatorMatch(ioc=ioc, message=message)
 
             # If nothing matched, we can quit here.
+            return None
+
+        # An empty Aho-Corasick trie cannot be iterated, but bundles without
+        # domain indicators are valid (e.g. exact URLs or file hashes only).
+        if not domain_matcher:
             return None
 
         # If all parsing worked, we start walking through available domain

@@ -42,7 +42,8 @@ class BugReportTimestamps(FileTimestampsArtifact, BugReportModule):
         for file in filesystem_files:
             # A zip entry keeps the device's wall clock, read in the device's
             # timezone when the command found one (see CmdAndroidCheckBugreport);
-            # an unpacked bugreport's mtime is read as a UTC instant.
+            # an unpacked bugreport's mtime is an instant shown in that
+            # timezone, or in UTC if it is unknown.
             modification_time = self._get_file_modification_time(file)
             self.results.append(
                 {
@@ -58,7 +59,7 @@ class BugReportTimestamps(FileTimestampsArtifact, BugReportModule):
                     "timezone": (
                         self.module_options.get("device_timezone")
                         if self.zip_archive
-                        else "UTC"
+                        else str(modification_time.tzinfo)
                     ),
                     "timestamp_source": (
                         "zip_metadata" if self.zip_archive else "filesystem_metadata"
