@@ -7,6 +7,7 @@ import json
 import logging
 import os
 from datetime import datetime
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -16,6 +17,7 @@ from mvt.common.utils import (
     check_for_links,
     convert_chrometime_to_datetime,
     convert_datetime_to_iso,
+    convert_datetime_to_local_iso,
     convert_mactime_to_iso,
     convert_unix_to_iso,
     convert_unix_to_utc_datetime,
@@ -59,6 +61,13 @@ class TestDateConversions:
         assert converted.year == 2021
         assert converted.month == 7
         assert converted.day == 18
+
+    def test_convert_datetime_to_local_iso(self):
+        converted = convert_unix_to_utc_datetime(TEST_DATE_EPOCH)
+        assert (
+            convert_datetime_to_local_iso(converted, ZoneInfo("Europe/Paris"))
+            == "2021-07-18 02:00:00.000000"
+        )
 
     def test_convert_datetime_to_iso(self):
         converted = convert_unix_to_utc_datetime(TEST_DATE_EPOCH)
