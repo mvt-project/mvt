@@ -46,6 +46,7 @@ class DumpsysPlatformCompat(DumpsysPlatformCompatArtifact, BugReportModule):
         content = self.extract_dumpsys_section(
             decoded_data, "DUMP OF SERVICE platform_compat:"
         )
+        self._warn_if_dump_timed_out(content)
         self.parse(content)
 
         self.log.info("Found %d package compatibility overrides", len(self.results))

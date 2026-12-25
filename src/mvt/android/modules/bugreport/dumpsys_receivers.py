@@ -47,6 +47,7 @@ class DumpsysReceivers(DumpsysReceiversArtifact, BugReportModule):
         dumpsys_section = self.extract_dumpsys_section(
             content.decode("utf-8", errors="replace"), "DUMP OF SERVICE package:"
         )
+        self._warn_if_dump_timed_out(dumpsys_section)
 
         self.parse(dumpsys_section)
         self.log.info("Extracted %d package receivers", len(self.results))

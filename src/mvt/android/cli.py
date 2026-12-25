@@ -239,6 +239,16 @@ def check_bugreport(
 @click.option("--non-interactive", "-n", is_flag=True, help=HELP_MSG_NONINTERACTIVE)
 @click.option("--backup-password", "-p", help=HELP_MSG_ANDROID_BACKUP_PASSWORD)
 @click.option(
+    "--timezone",
+    "-t",
+    default=None,
+    help=(
+        "IANA timezone name for the device, for example 'Europe/Paris'. "
+        "When provided, message times are expressed in the device's local "
+        "time instead of UTC."
+    ),
+)
+@click.option(
     "--verbose", "-v", is_flag=True, hidden=True, help=HELP_MSG_VERBOSE_COMMAND
 )
 @click.argument("BACKUP_PATH", type=click.Path(exists=True))
@@ -251,6 +261,7 @@ def check_backup(
     load_module,
     non_interactive,
     backup_password,
+    timezone,
     verbose,
     backup_path,
 ):
@@ -260,16 +271,20 @@ def check_backup(
     set_verbose_logging(verbose or _get_verbose(ctx))
     custom_modules = _load_custom_modules(load_module)
 
+    module_options = {
+        "interactive": not non_interactive,
+        "backup_password": cli_load_android_backup_password(log, backup_password),
+    }
+    if timezone:
+        module_options["device_timezone"] = timezone
+
     # Always generate hashes as backups are generally small.
     cmd = CmdAndroidCheckBackup(
         target_path=backup_path,
         results_path=output,
         ioc_files=iocs,
         hashes=True,
-        module_options={
-            "interactive": not non_interactive,
-            "backup_password": cli_load_android_backup_password(log, backup_password),
-        },
+        module_options=module_options,
         disable_version_check=_get_disable_flags(ctx)[0],
         disable_indicator_check=_get_disable_flags(ctx)[1],
         custom_modules=custom_modules,
@@ -392,12 +407,31 @@ def check_androidqf(
 )
 @click.option("--hashes", "-H", is_flag=True, help=HELP_MSG_HASHES)
 @click.option(
+    "--timezone",
+    "-t",
+    default=None,
+    help=(
+        "IANA timezone name for the device, for example 'Europe/Paris'. "
+        "When provided, browser visit times are expressed in the device's local "
+        "time instead of UTC."
+    ),
+)
+@click.option(
     "--verbose", "-v", is_flag=True, hidden=True, help=HELP_MSG_VERBOSE_COMMAND
 )
 @click.argument("DUMP_PATH", type=click.Path(exists=True))
 @click.pass_context
 def check_fs(
-    ctx, iocs, output, list_modules, module, load_module, hashes, verbose, dump_path
+    ctx,
+    iocs,
+    output,
+    list_modules,
+    module,
+    load_module,
+    hashes,
+    timezone,
+    verbose,
+    dump_path,
 ):
     set_verbose_logging(verbose or _get_verbose(ctx))
     custom_modules = _load_custom_modules(load_module)
@@ -408,6 +442,7 @@ def check_fs(
         results_path=output,
         ioc_files=iocs,
         module_name=module,
+        module_options={"device_timezone": timezone} if timezone else None,
         hashes=hashes,
         disable_version_check=_get_disable_flags(ctx)[0],
         disable_indicator_check=_get_disable_flags(ctx)[1],

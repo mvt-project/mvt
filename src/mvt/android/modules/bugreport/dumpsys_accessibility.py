@@ -46,6 +46,7 @@ class DumpsysAccessibility(DumpsysAccessibilityArtifact, BugReportModule):
             full_dumpsys.decode("utf-8", errors="ignore"),
             "DUMP OF SERVICE accessibility:",
         )
+        self._warn_if_dump_timed_out(content)
         self.parse(content)
 
         listed = unnamed = enabled_count = 0

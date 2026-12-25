@@ -555,12 +555,16 @@ class CmdAndroidCheckAndroidQF(Command):
             )
             return False
 
+        module_options = self.module_options
+        if device_timezone := self._read_device_timezone():
+            module_options = {**module_options, "device_timezone": device_timezone}
+
         cmd = CmdAndroidCheckBackup(
             target_path=None,
             results_path=self.results_path,
             ioc_files=self.ioc_files,
             iocs=self.iocs,
-            module_options=self.module_options,
+            module_options=module_options,
             hashes=self.hashes,
             sub_command=True,
             custom_modules=self.custom_modules,

@@ -3,7 +3,6 @@ import os
 from typing import Optional, Tuple, Type
 
 import yaml
-from appdirs import user_config_dir
 from pydantic import Field
 from pydantic_settings import (
     BaseSettings,
@@ -11,6 +10,8 @@ from pydantic_settings import (
     SettingsConfigDict,
     YamlConfigSettingsSource,
 )
+
+from .folders import user_config_dir
 
 # MVT_CONFIG_FOLDER in the environment relocates the settings file, so that
 # a test run or a scripted install never touches the user's own.
@@ -42,7 +43,12 @@ class MVTSettings(BaseSettings):
         default=None, description="Default password to use to decrypt Android backups"
     )
     STIX2: Optional[str] = Field(
-        default=None, description="List of directories where STIX2 files are stored"
+        default=None,
+        description=(
+            "List of STIX2 files, or directories searched recursively for them, "
+            "separated by the path separator of the system (':' on Linux and "
+            "macOS, ';' on Windows)"
+        ),
     )
     VT_API_KEY: Optional[str] = Field(
         default=None, description="API key to use for VirusTotal lookups"

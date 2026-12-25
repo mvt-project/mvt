@@ -14,6 +14,7 @@ from mvt.android.artifacts.browser_history import (
 )
 from mvt.common.module import MVTModule
 from mvt.common.module_types import ModuleResults
+from mvt.common.utils import get_zoneinfo_or_utc
 
 
 # These locations are deliberately limited to paths backed by public parser
@@ -84,7 +85,17 @@ class BrowserHistory(BrowserHistoryArtifact, MVTModule):
         return databases
 
     def run(self) -> None:
-        for database_path, browser, package, profile in self._database_paths():
+        databases = self._database_paths()
+        timezone_name = self.module_options.get("device_timezone")
+        if databases and not timezone_name:
+            self.log.warning(
+                "The device timezone is unknown, so browser visits are in UTC, "
+                'also under "Device Local Timestamp" in the timeline. Pass '
+                "--timezone to convert them to the device's local time."
+            )
+        device_timezone = get_zoneinfo_or_utc(timezone_name, self.log)
+
+        for database_path, browser, package, profile in databases:
             try:
                 connection = open_browser_history_database(database_path)
                 try:
@@ -94,6 +105,7 @@ class BrowserHistory(BrowserHistoryArtifact, MVTModule):
                         package=package,
                         profile=profile,
                         source_path=str(database_path),
+                        device_timezone=device_timezone,
                     )
                 finally:
                     connection.close()

@@ -132,6 +132,27 @@ class TestBackupModule:
             ]
         assert json.loads((results_path / "sms.json").read_text()) == mod.results
 
+    @pytest.mark.parametrize("message_type", ["sms", "mms"])
+    def test_exact_url_indicator(self, tmp_path, indicators_factory, message_type):
+        path = f"apps/com.android.providers.telephony/d_f/000000_{message_type}_backup"
+        message_file = tmp_path / path
+        message_file.parent.mkdir(parents=True)
+        body_key = "body" if message_type == "sms" else "mms_body"
+        text = "See (https://evil.example.net/a)."
+        message_file.write_bytes(
+            zlib.compress(json.dumps([{body_key: text, "date": "1735689600"}]).encode())
+        )
+        mod = SMS(target_path=str(tmp_path))
+        mod.from_dir(str(tmp_path), [path])
+        mod.indicators = indicators_factory()
+        mod.indicators.ioc_collections[0]["urls"].append("https://evil.example.net/a")
+
+        run_module(mod)
+
+        assert mod.results[0]["links"] == ["https://evil.example.net/a"]
+        (alert,) = mod.alertstore.alerts
+        assert "suspicious URL" in alert.message
+
     def test_module_folder(self):
         backup_path = get_android_backup_folder()
         mod = SMS(target_path=backup_path)

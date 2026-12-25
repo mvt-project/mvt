@@ -154,17 +154,14 @@ class Shortcuts(IOSExtraction):
                         ),
                     }
 
-                    # URLs might be in multiple fields, do a simple regex search
-                    # in each string of the parameters. Searching the printed
-                    # parameters would add closing brackets to the URLs.
-                    extracted_urls = itertools.chain.from_iterable(
-                        check_for_links(text)
+                    # URLs might be in multiple fields, search each string of the
+                    # parameters. Searching the printed parameters would add
+                    # closing brackets to the URLs.
+                    action["urls"] = [
+                        url
                         for text in _iter_strings(action["parameters"])
-                    )
-
-                    # The regex matches up to the next whitespace. Remove a quote
-                    # or comma that follows the URL in the text.
-                    action["urls"] = [url.rstrip("',") for url in extracted_urls]
+                        for url in check_for_links(text)
+                    ]
                     actions.append(action)
                 shortcut["parsed_actions"] = len(actions)
                 shortcut["action_urls"] = list(

@@ -11,7 +11,7 @@ from typing import Optional
 
 from mvt.android.artifacts.dumpsys_adb import DumpsysADBArtifact
 from mvt.common.module_types import ModuleResults
-from mvt.common.utils import convert_datetime_to_iso
+from mvt.common.utils import convert_datetime_to_iso, convert_datetime_to_local_iso
 
 from .base import BugReportModule
 
@@ -51,6 +51,7 @@ class DumpsysADBState(DumpsysADBArtifact, BugReportModule):
             b"DUMP OF SERVICE adb:",
             binary=True,
         )
+        self._warn_if_dump_timed_out(content)
         self.parse(content)
         if self.results:
             self.log.info(
@@ -101,8 +102,7 @@ class DumpsysADBState(DumpsysADBArtifact, BugReportModule):
         """Alert time on the device's clock, or in UTC if its timezone is unknown."""
         device_timezone = self._device_timezone()
         if last_connected and device_timezone:
-            local_time = last_connected.astimezone(device_timezone)
-            return convert_datetime_to_iso(local_time.replace(tzinfo=None))
+            return convert_datetime_to_local_iso(last_connected, device_timezone)
         return convert_datetime_to_iso(last_connected)
 
     def _trusted_keys(self) -> list[dict]:

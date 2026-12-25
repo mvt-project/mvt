@@ -6,6 +6,7 @@
 import json
 import logging
 import os
+import shutil
 import threading
 
 import pytest
@@ -468,6 +469,18 @@ class TestIndicators:
         ind = Indicators(log=logging)
         ind.load_indicators_files([], load_default=False)
         assert ind.total_ioc_count == 9
+
+    def test_env_stix_multiple_paths(self, indicator_file, tmp_path, mocker, caplog):
+        mocker.patch.object(os, "pathsep", ";")
+        second_file = shutil.copy(indicator_file, tmp_path / "second.stix2")
+        mocker.patch.object(
+            settings, "STIX2", os.pathsep.join([indicator_file, str(second_file)])
+        )
+
+        ind = Indicators(log=logging)
+        ind.load_indicators_files([], load_default=False)
+        assert ind.total_ioc_count == 18
+        assert "is not a valid path" not in caplog.text
 
     def test_check_url_matches_w_prefixed_subdomain(self, tmp_path):
         import json
