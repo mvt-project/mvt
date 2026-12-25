@@ -377,6 +377,31 @@ class TestDumpsysADBStateAlerts:
         assert "different from the AndroidQF acquisition host" in different.message
         assert "invalid trusted ADB host key" in invalid.message
 
+    def test_key_alert_time_is_in_the_device_timezone(self):
+        module = DumpsysADBState(
+            module_options={
+                "androidqf_acquisition": {},
+                "device_timezone": "Europe/Paris",
+            },
+            results=[
+                {
+                    "keystore": [
+                        {
+                            "key": b"QUJDRA==",
+                            "user": "host@example",
+                            "fingerprint": "fingerprint",
+                            "last_connected": "1750266000000",
+                        }
+                    ]
+                }
+            ],
+        )
+
+        module.check_indicators()
+
+        # 17:00 UTC is 19:00 in Paris in June.
+        assert module.alertstore.alerts[0].event_time == "2025-06-18 19:00:00.000000"
+
     def test_missing_androidqf_host_key_creates_low_alert(self):
         trusted_key = {
             "key": b"QUJDRA==",
