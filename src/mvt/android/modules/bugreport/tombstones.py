@@ -116,7 +116,7 @@ class Tombstones(TombstoneCrashArtifact, BugReportModule):
             differences = {}
             if text_record and protobuf_record:
                 for key in text_record.keys() & protobuf_record.keys():
-                    if key in ("file_name", "file_timestamp"):
+                    if key in ("file_name", "file_timestamp", "file_timestamp_utc"):
                         continue
                     if text_record[key] != protobuf_record[key]:
                         differences[key] = {
