@@ -54,6 +54,7 @@ class TombstoneCrashResult(pydantic.BaseModel):
 
     file_name: str
     file_timestamp: str  # We store the timestamp as a string to avoid timezone issues
+    file_timestamp_utc: Optional[str] = None  # Only set when the offset is known
     build_fingerprint: str
     revision: str
     arch: Optional[str] = None
@@ -151,7 +152,9 @@ class TombstoneCrashArtifact(AndroidArtifact):
             self._parse_timestamp_string(tombstone_pb.timestamp, file_timestamp)
         )
         tombstone_dict["file_name"] = file_name
-        tombstone_dict["file_timestamp"] = convert_datetime_to_iso(file_timestamp)
+        tombstone_dict["file_timestamp"], tombstone_dict["file_timestamp_utc"] = (
+            self._parse_timestamp_string("", file_timestamp)
+        )
         tombstone_dict["process_name"] = self._proccess_name_from_thread(tombstone_dict)
         if isinstance(tombstone_dict.get("selinux_label"), str):
             tombstone_dict["selinux_label"] = tombstone_dict["selinux_label"].rstrip(
@@ -173,9 +176,11 @@ class TombstoneCrashArtifact(AndroidArtifact):
     ) -> dict:
         if not content:
             raise ValueError("empty plaintext tombstone")
+        local_time, utc_time = self._parse_timestamp_string("", file_timestamp)
         tombstone_dict = {
             "file_name": file_name,
-            "file_timestamp": convert_datetime_to_iso(file_timestamp),
+            "file_timestamp": local_time,
+            "file_timestamp_utc": utc_time,
         }
         lines = content.decode("utf-8", errors="replace").splitlines()
         for line_num, line in enumerate(lines, 1):
