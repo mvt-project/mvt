@@ -8,7 +8,7 @@ import itertools
 import logging
 import plistlib
 import sqlite3
-from typing import Optional
+from typing import Any, Iterator, Optional
 
 from mvt.common.module_types import (
     ModuleAtomicResult,
@@ -25,6 +25,19 @@ SHORTCUT_BACKUP_IDS = [
 SHORTCUT_ROOT_PATHS = [
     "private/var/mobile/Library/Shortcuts/Shortcuts.sqlite",
 ]
+
+
+def _iter_strings(value: Any) -> Iterator[str]:
+    """Yield every string in the parameters of an action, however nested."""
+    if isinstance(value, dict):
+        for key, item in value.items():
+            yield from _iter_strings(key)
+            yield from _iter_strings(item)
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            yield from _iter_strings(item)
+    else:
+        yield str(value)
 
 
 class Shortcuts(IOSExtraction):
@@ -134,12 +147,18 @@ class Shortcuts(IOSExtraction):
                 for action_entry in action_data:
                     action = {
                         "identifier": action_entry["WFWorkflowActionIdentifier"],
-                        "parameters": action_entry["WFWorkflowActionParameters"],
+                        "parameters": action_entry.get(
+                            "WFWorkflowActionParameters", {}
+                        ),
                     }
 
                     # URLs might be in multiple fields, do a simple regex search
-                    # across the parameters.
-                    extracted_urls = check_for_links(str(action["parameters"]))
+                    # in each string of the parameters. Searching the printed
+                    # parameters would add closing brackets to the URLs.
+                    extracted_urls = itertools.chain.from_iterable(
+                        check_for_links(text)
+                        for text in _iter_strings(action["parameters"])
+                    )
 
                     # Remove quoting characters that may have been captured by the
                     # regex.

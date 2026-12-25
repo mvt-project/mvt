@@ -1,0 +1,86 @@
+# Mobile Verification Toolkit (MVT)
+# Copyright (c) 2021-2026 The MVT Authors.
+# Use of this software is governed by the MVT License 1.1 that can be found at
+#   https://license.mvt.re/1.1/
+
+import plistlib
+import sqlite3
+
+import pytest
+
+from mvt.common.module import run_module
+from mvt.ios.modules.mixed.shortcuts import SHORTCUT_ROOT_PATHS, Shortcuts
+
+URL = "https://malicious.example.org/path"
+
+
+@pytest.fixture
+def run_shortcuts(tmp_path):
+    """Run the module on a database with one shortcut with the given actions."""
+
+    def f(actions, indicators=None):
+        db_path = tmp_path / SHORTCUT_ROOT_PATHS[0]
+        db_path.parent.mkdir(parents=True)
+        conn = sqlite3.connect(db_path)
+        conn.execute(
+            "CREATE TABLE ZSHORTCUT (Z_PK, ZNAME, ZCREATIONDATE, "
+            "ZMODIFICATIONDATE, ZACTIONSDESCRIPTION)"
+        )
+        conn.execute("CREATE TABLE ZSHORTCUTACTIONS (ZSHORTCUT, ZDATA)")
+        conn.execute("INSERT INTO ZSHORTCUT VALUES (1, 'Test', 7e8, 7e8, NULL)")
+        conn.execute(
+            "INSERT INTO ZSHORTCUTACTIONS VALUES (1, ?)", (plistlib.dumps(actions),)
+        )
+        conn.commit()
+        conn.close()
+
+        m = Shortcuts(target_path=str(tmp_path))
+        m.is_fs_dump = True
+        m.indicators = indicators
+        run_module(m)
+        return m
+
+    return f
+
+
+class TestShortcutsModule:
+    @pytest.mark.parametrize(
+        "parameters",
+        [
+            {"WFURLActionURL": URL},
+            {"WFURLActionURL": [URL]},
+            {"WFInput": {"Value": {"string": URL}}},
+            {"WFTextActionText": f"{URL}\nSee you there"},
+        ],
+    )
+    def test_url_of_action(self, run_shortcuts, indicators_factory, parameters):
+        indicators = indicators_factory()
+        indicators.ioc_collections[0]["urls"].append(URL)
+
+        m = run_shortcuts(
+            [
+                {
+                    "WFWorkflowActionIdentifier": "is.workflow.actions.openurl",
+                    "WFWorkflowActionParameters": parameters,
+                }
+            ],
+            indicators,
+        )
+
+        assert m.results[0]["action_urls"] == [URL]
+        assert len(m.alertstore.alerts) == 1
+
+    def test_action_without_parameters(self, run_shortcuts):
+        m = run_shortcuts(
+            [
+                {"WFWorkflowActionIdentifier": "is.workflow.actions.exit"},
+                {
+                    "WFWorkflowActionIdentifier": "is.workflow.actions.openurl",
+                    "WFWorkflowActionParameters": {"WFURLActionURL": URL},
+                },
+            ]
+        )
+
+        assert len(m.results) == 1
+        assert m.results[0]["parsed_actions"] == 2
+        assert m.results[0]["action_urls"] == [URL]
