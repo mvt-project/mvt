@@ -4,7 +4,9 @@
 #   https://license.mvt.re/1.1/
 
 import logging
+import plistlib
 import shutil
+import sqlite3
 
 import pytest
 
@@ -74,3 +76,81 @@ class TestSafariBrowserStateModule:
         assert len(m.alertstore.alerts) == 1
         assert len(m.results) == 1
         assert m.results[0]["tab_url"] == "https://en.wikipedia.org/wiki/NSO_Group"
+
+    def test_detection_for_tab_without_session_row(self, tmp_path, indicator_file):
+        url = "https://en.wikipedia.org/wiki/NSO_Group"
+        db_path = tmp_path / "private/var/mobile/Library/Safari/BrowserState.db"
+        db_path.parent.mkdir(parents=True)
+        conn = sqlite3.connect(db_path)
+        try:
+            conn.executescript(
+                """
+                CREATE TABLE tabs (
+                    uuid TEXT, title TEXT, url TEXT, user_visible_url TEXT,
+                    last_viewed_time REAL
+                );
+                CREATE TABLE tab_sessions (tab_uuid TEXT, session_data BLOB);
+                """
+            )
+            conn.execute(
+                "INSERT INTO tabs VALUES ('tab-1', 'Example', ?, ?, 700000000)",
+                (url, url),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+        module = SafariBrowserState(target_path=str(tmp_path))
+        module.is_fs_dump = True
+        indicators = Indicators(log=logging.getLogger())
+        indicators.parse_stix2(indicator_file)
+        indicators.ioc_collections[0]["domains"].append("en.wikipedia.org")
+        module.indicators = indicators
+        run_module(module)
+
+        assert len(module.results) == 1
+        assert module.results[0]["tab_url"] == url
+        assert module.results[0]["session_data"] == []
+        assert len(module.alertstore.alerts) == 1
+
+    def test_detection_of_the_original_url_of_a_redirect(
+        self, backup_with_safari_profile, indicator_file
+    ):
+        final_url = "https://story.example.com/"
+        entries = [
+            {
+                "SessionHistoryEntryTitle": "Story",
+                "SessionHistoryEntryURL": final_url,
+                "SessionHistoryEntryOriginalURL": original_url,
+            }
+            for original_url in ("https://redirect.example.net/a", final_url)
+        ]
+        session = plistlib.dumps({"SessionHistory": {"SessionHistoryEntries": entries}})
+        conn = sqlite3.connect(
+            f"{backup_with_safari_profile}/{PROFILE_BROWSER_STATE_FILE_ID[:2]}"
+            f"/{PROFILE_BROWSER_STATE_FILE_ID}"
+        )
+        try:
+            conn.execute(
+                "UPDATE tab_sessions SET session_data = ?", (b"\0\0\0\0" + session,)
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+        m = SafariBrowserState(target_path=backup_with_safari_profile)
+        m.is_backup = True
+        m.indicators = Indicators(log=logging.getLogger())
+        m.indicators.parse_stix2(indicator_file)
+        m.indicators.ioc_collections[0]["domains"].append("redirect.example.net")
+        run_module(m)
+
+        history = next(r["session_data"] for r in m.results if r["session_data"])
+        assert [
+            (entry["entry_title"], entry["entry_url"], entry["entry_original_url"])
+            for entry in history
+        ] == [
+            ("Story", final_url, "https://redirect.example.net/a"),
+            ("Story", final_url, final_url),
+        ]
+        assert len(m.alertstore.alerts) == 1
