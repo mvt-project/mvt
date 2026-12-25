@@ -94,7 +94,10 @@ class BrowserHistoryArtifact(AndroidArtifact):
         ):
             if match:
                 self.alertstore.critical(
-                    match.message, "", result, matched_indicator=match.ioc
+                    match.message,
+                    result.get("isodate") or "",
+                    result,
+                    matched_indicator=match.ioc,
                 )
 
     def collect_url_results(self) -> None:

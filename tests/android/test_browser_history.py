@@ -259,3 +259,16 @@ def test_android_check_fs_finds_all_supported_browser_paths(tmp_path):
     }
     assert len(command.url_results) == 4
     assert len(command.timeline) == 4
+
+
+def test_browser_history_alert_uses_the_visit_time(tmp_path, indicators_factory):
+    database_path = tmp_path / "History"
+    create_history_database(database_path)
+    module = FSBrowserHistory(target_path=str(database_path))
+    module.run()
+    module.indicators = indicators_factory(domains=["example.org"])
+
+    module.check_indicators()
+
+    assert len(module.alertstore.alerts) == 1
+    assert module.alertstore.alerts[0].event_time == "2024-01-01 00:00:00.000000"
