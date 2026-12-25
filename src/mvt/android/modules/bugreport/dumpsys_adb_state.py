@@ -51,6 +51,7 @@ class DumpsysADBState(DumpsysADBArtifact, BugReportModule):
             b"DUMP OF SERVICE adb:",
             binary=True,
         )
+        self._warn_if_dump_timed_out(content)
         self.parse(content)
         if self.results:
             self.log.info(

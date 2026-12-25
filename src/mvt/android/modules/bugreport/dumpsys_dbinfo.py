@@ -47,6 +47,7 @@ class DumpsysDBInfo(DumpsysDBInfoArtifact, BugReportModule):
         section = self.extract_dumpsys_section(
             data.decode("utf-8", errors="ignore"), "DUMP OF SERVICE dbinfo:"
         )
+        self._warn_if_dump_timed_out(section)
 
         self.parse(section)
         self.log.info(
