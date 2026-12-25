@@ -4,6 +4,7 @@
 #   https://license.mvt.re/1.1/
 
 import logging
+import os
 import shutil
 import sqlite3
 
@@ -54,13 +55,16 @@ class TestDatausageModule:
         )
 
     @pytest.mark.parametrize("has_wifi_columns", [True, False])
-    def test_live_usage_without_process(self, tmp_path, has_wifi_columns):
+    def test_live_usage_without_process(
+        self, tmp_path, indicator_file, has_wifi_columns
+    ):
         """A usage record without a process must not hide the processes which
-        have no usage record."""
+        have no usage record, nor keep them from being checked for
+        indicators."""
+        backup_path = tmp_path / "backup"
+        shutil.copytree(get_ios_backup_folder(), backup_path)
         file_id = DATAUSAGE_BACKUP_IDS[0]
-        db_path = tmp_path / file_id
-        shutil.copyfile(f"{get_ios_backup_folder()}/{file_id[:2]}/{file_id}", db_path)
-        conn = sqlite3.connect(db_path)
+        conn = sqlite3.connect(backup_path / file_id[:2] / file_id)
         conn.execute(
             "INSERT INTO ZLIVEUSAGE (ZHASPROCESS, ZTIMESTAMP) VALUES (NULL, 588700000)"
         )
@@ -68,10 +72,33 @@ class TestDatausageModule:
             conn.execute("ALTER TABLE ZLIVEUSAGE DROP COLUMN ZWIFIIN")
             conn.execute("ALTER TABLE ZLIVEUSAGE DROP COLUMN ZWIFIOUT")
         process_ids = {row[0] for row in conn.execute("SELECT Z_PK FROM ZPROCESS")}
+        # Pick a process which has no usage record.
+        proc_id, proc_name = conn.execute(
+            """
+            SELECT Z_PK, ZPROCNAME FROM ZPROCESS WHERE NOT EXISTS
+                (SELECT 1 FROM ZLIVEUSAGE WHERE ZHASPROCESS = ZPROCESS.Z_PK)
+            ORDER BY Z_PK LIMIT 1
+            """
+        ).fetchone()
         conn.commit()
         conn.close()
 
-        m = Datausage(file_path=str(db_path))
-        m._extract_net_data()
+        m = Datausage(target_path=str(backup_path))
+        ind = Indicators(log=logging.getLogger())
+        ind.parse_stix2(indicator_file)
+        ind.ioc_collections[0]["processes"].append(os.path.basename(proc_name))
+        m.indicators = ind
+        run_module(m)
 
-        assert {r["proc_id"] for r in m.results if r["proc_id"]} == process_ids
+        # Entries added for missing process IDs are not in the database.
+        extracted_ids = {
+            r["proc_id"]
+            for r in m.results
+            if r["proc_id"] and not r["proc_name"].startswith("MISSING")
+        }
+        assert extracted_ids == process_ids
+        assert proc_id in {
+            alert.event["proc_id"]
+            for alert in m.alertstore.alerts
+            if alert.level == AlertLevel.CRITICAL
+        }
