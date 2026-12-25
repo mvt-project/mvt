@@ -232,8 +232,9 @@ class TestTombstoneCrashArtifact:
         assert tombstone_result.get("pid") == 25541
         assert tombstone_result.get("process_name") == "mtk.ape.decoder"
 
-        # Tombstones include an explicit offset, so normalize them to UTC.
-        assert tombstone_result.get("timestamp") == "2023-04-12 10:32:40.518290"
+        # Timelines use the device's wall clock; the offset gives the UTC time.
+        assert tombstone_result.get("timestamp") == "2023-04-12 12:32:40.518290"
+        assert tombstone_result.get("timestamp_utc") == "2023-04-12 10:32:40.518290"
 
     def test_tombstone_pb_empty_timestamp(self):
         """Test parsing a protobuf tombstone with an empty timestamp."""
@@ -252,6 +253,7 @@ class TestTombstoneCrashArtifact:
 
         # When tombstone has empty timestamp, should use file modification time
         assert result.get("timestamp") == "2024-01-15 10:30:45.123456"
+        assert result.get("timestamp_utc") is None
         assert result.get("pid") == 12345
         assert result.get("uid") == 1000
         assert result.get("signal_info", {}).get("name") == "SIGSEGV"

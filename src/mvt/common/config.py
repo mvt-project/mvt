@@ -3,7 +3,6 @@ import os
 from typing import Optional, Tuple, Type
 
 import yaml
-from appdirs import user_config_dir
 from pydantic import Field
 from pydantic_settings import (
     BaseSettings,
@@ -11,6 +10,8 @@ from pydantic_settings import (
     SettingsConfigDict,
     YamlConfigSettingsSource,
 )
+
+from .folders import user_config_dir
 
 # MVT_CONFIG_FOLDER in the environment relocates the settings file, so that
 # a test run or a scripted install never touches the user's own.

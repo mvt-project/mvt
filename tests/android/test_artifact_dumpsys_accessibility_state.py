@@ -54,6 +54,26 @@ User state[attributes:{id=10, currentUser=false}
      Enabled services:{{com.other.app/.Helper}}
 """
 
+# AOSP closes each section on the line that opens it. User 10 has a shortcut to a
+# service, which is printed before the first section of that user.
+TWO_USERS_WITH_SHORTCUT = """\
+ACCESSIBILITY MANAGER (dumpsys accessibility)
+User state[
+     attributes:{id=0, touchExplorationEnabled=false, installedServiceCount=1}
+     shortcut key:{}
+     Bound services:{}
+     Enabled services:{{com.example.app/.Service}}
+     Binding services:{}
+     Crashed services:{}
+User state[
+     attributes:{id=10, touchExplorationEnabled=false, installedServiceCount=1}
+     shortcut key:{com.other.app/.Helper}
+     Bound services:{}
+     Enabled services:{}
+     Binding services:{}
+     Crashed services:{}
+"""
+
 
 class _IndicatorsMatching:
     """Minimal stand-in: matches one package id, like the STIX2 loader would."""
@@ -153,3 +173,17 @@ class TestAccessibilityServiceState:
             "installed, not enabled" in alert.message
             for alert in artifact.alertstore.alerts
         )
+
+    def test_a_section_closed_on_its_own_line_takes_no_more_lines(self):
+        artifact = DumpsysAccessibilityArtifact()
+        artifact.parse(TWO_USERS_WITH_SHORTCUT)
+        services = [record for record in artifact.results if record["component"]]
+        assert [
+            (record["user_id"], record["component"], record["enabled"])
+            for record in services
+        ] == [(0, "com.example.app/.Service", True)]
+        # User 10 states one installed service and names none.
+        unlisted = [record for record in artifact.results if not record["component"]]
+        assert [
+            (record["user_id"], record["unnamed_service_count"]) for record in unlisted
+        ] == [(10, 1)]

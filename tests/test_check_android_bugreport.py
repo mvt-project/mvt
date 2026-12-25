@@ -70,16 +70,18 @@ def _tombstone_timestamp(target, **options):
         **options,
     )
     cmd.run()
-    return cmd, cmd.executed[0].results[0]["file_timestamp"]
+    return cmd, cmd.executed[0].results[0]["file_timestamp_utc"]
 
 
 class TestCheckBugreportTimezone:
     def test_zip_entry_times_are_read_in_the_device_timezone(self, tmp_path):
-        cmd, file_timestamp = _tombstone_timestamp(_bugreport_zip(tmp_path))
+        cmd, file_timestamp_utc = _tombstone_timestamp(_bugreport_zip(tmp_path))
 
         assert cmd.module_options["device_timezone"] == "Africa/Nairobi"
         # 11:38:10 in Nairobi is 08:38:10 UTC.
-        assert file_timestamp == "2023-03-10 08:38:10.000000"
+        assert file_timestamp_utc == "2023-03-10 08:38:10.000000"
+        result = cmd.executed[0].results[0]
+        assert result["file_timestamp"] == "2023-03-10 11:38:10.000000"
 
     def test_timezone_option_wins_over_the_bugreport(self, tmp_path):
         _, file_timestamp = _tombstone_timestamp(
@@ -98,12 +100,41 @@ class TestCheckBugreportTimezone:
         self, tmp_path, caplog
     ):
         with caplog.at_level(logging.WARNING, logger="mvt"):
-            _, file_timestamp = _tombstone_timestamp(_bugreport_zip(tmp_path, ""))
+            cmd, file_timestamp_utc = _tombstone_timestamp(_bugreport_zip(tmp_path, ""))
 
-        assert file_timestamp == "2023-03-10 11:38:10.000000"
+        assert file_timestamp_utc is None
+        result = cmd.executed[0].results[0]
+        assert result["file_timestamp"] == "2023-03-10 11:38:10.000000"
         assert "persist.sys.timezone not found" in caplog.text
 
-    def test_unpacked_bugreport_warns_and_reads_mtimes_as_utc(self, tmp_path, caplog):
+    def test_tombstone_time_stays_on_the_device_clock(self, tmp_path):
+        cmd, _ = _tombstone_timestamp(_bugreport_zip(tmp_path))
+        result = cmd.executed[0].results[0]
+
+        assert result["timestamp"] == "2021-09-29 17:43:49.000000"
+        assert result["timestamp_utc"] == "2021-09-29 15:43:49.000000"
+
+    def test_protobuf_without_a_time_gets_the_text_tombstone_time(self, tmp_path):
+        path = _bugreport_zip(tmp_path)
+        sample = "android_data/bugreport_tombstones/tombstone_empty_timestamp.pb"
+        with open(os.path.join(get_artifact_folder(), sample), "rb") as handle:
+            data = handle.read()
+        with zipfile.ZipFile(path, "a") as archive:
+            entry = zipfile.ZipInfo(
+                "FS/data/tombstones/tombstone_00.pb",
+                date_time=(2023, 3, 10, 11, 38, 10),
+            )
+            archive.writestr(entry, data)
+
+        cmd, _ = _tombstone_timestamp(path)
+        result = cmd.executed[0].results[0]
+
+        assert result["timestamp"] == "2021-09-29 17:43:49.000000"
+        assert result["timestamp_utc"] == "2021-09-29 15:43:49.000000"
+
+    def test_unpacked_bugreport_warns_and_shows_mtimes_in_device_time(
+        self, tmp_path, caplog
+    ):
         unpacked = tmp_path / "bugreport"
         shutil.copytree(
             os.path.join(get_artifact_folder(), "android_data/bugreport"), unpacked
@@ -115,8 +146,41 @@ class TestCheckBugreportTimezone:
             os.utime(unpacked / "FS" / "data" / "tombstones" / name, (instant, instant))
 
         with caplog.at_level(logging.WARNING, logger="mvt"):
-            _, file_timestamp = _tombstone_timestamp(str(unpacked))
+            cmd, file_timestamp_utc = _tombstone_timestamp(
+                str(unpacked), module_options={"device_timezone": "Europe/Paris"}
+            )
 
         assert "unpacked bugreport" in caplog.text
         # Whatever the zone of the machine running the analysis.
-        assert file_timestamp == "2023-03-10 08:38:11.000000"
+        assert file_timestamp_utc == "2023-03-10 08:38:11.000000"
+        result = cmd.executed[0].results[0]
+        assert result["file_timestamp"] == "2023-03-10 09:38:11.000000"
+
+    def test_unpacked_bugreport_timestamps_name_their_timezone(self, tmp_path):
+        unpacked = tmp_path / "bugreport"
+        shutil.copytree(
+            os.path.join(get_artifact_folder(), "android_data/bugreport"), unpacked
+        )
+        instant = datetime.datetime(
+            2023, 3, 10, 8, 38, 11, tzinfo=datetime.timezone.utc
+        ).timestamp()
+        os.utime(
+            unpacked / "FS" / "data" / "tombstones" / "tombstone_00", (instant, instant)
+        )
+        cmd = CmdAndroidCheckBugreport(
+            target_path=str(unpacked),
+            module_name="BugReportTimestamps",
+            module_options={"device_timezone": "Europe/Paris"},
+            disable_version_check=True,
+            disable_indicator_check=True,
+        )
+        cmd.run()
+
+        (record,) = [
+            item
+            for item in cmd.executed[0].results
+            if item["path"].endswith("tombstone_00")
+        ]
+        assert record["modified_time"] == "2023-03-10 09:38:11.000000"
+        assert record["modified_time_utc"] == "2023-03-10 08:38:11.000000"
+        assert record["timezone"] == "Europe/Paris"

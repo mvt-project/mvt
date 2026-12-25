@@ -27,6 +27,8 @@ DUMPSTATE_ENTRY_POINTS = ("main_entry.txt", "dumpState_*.log", "*/dumpsys.txt")
 class BugReportModule(MVTModule):
     """This class provides a base for all Android Bug Report modules."""
 
+    _timezone_warned = False
+
     def __init__(
         self,
         file_path: Optional[str] = None,
@@ -151,8 +153,11 @@ class BugReportModule(MVTModule):
             return None
         try:
             return ZoneInfo(name)
-        except ZoneInfoNotFoundError:
-            self.log.warning("Unknown device timezone %s", name)
+        except (ValueError, ZoneInfoNotFoundError):
+            # Callers look this up per record; say it once.
+            if not self._timezone_warned:
+                self.log.warning("Unknown device timezone %s", name)
+                self._timezone_warned = True
             return None
 
     def _get_file_modification_time(self, file_path: str) -> datetime.datetime:
@@ -161,7 +166,7 @@ class BugReportModule(MVTModule):
         A zip entry carries the device's wall clock, so it is returned in the
         device's timezone when the bugreport names one and naive otherwise.
         An unpacked bugreport's mtime is whatever the extraction left, an
-        instant returned in UTC.
+        instant returned in the device's timezone, or in UTC if it is unknown.
         """
         if self.zip_archive:
             file_timetuple = self.zip_archive.getinfo(file_path).date_time
@@ -170,5 +175,6 @@ class BugReportModule(MVTModule):
             raise ValueError("extract_path is not set")
         file_stat = os.stat(os.path.join(self.extract_path, file_path))
         return datetime.datetime.fromtimestamp(
-            file_stat.st_mtime, tz=datetime.timezone.utc
+            file_stat.st_mtime,
+            tz=self._device_timezone() or datetime.timezone.utc,
         )
