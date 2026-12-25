@@ -1,12 +1,11 @@
 import logging
-import time
-from pathlib import Path
 
 import pytest
 
 from mvt.common import logo, updates
 
 NOT_DOWNLOADED = "You have not yet downloaded any indicators"
+INCOMPLETE = "Your indicators download is incomplete"
 
 
 @pytest.fixture
@@ -43,25 +42,31 @@ def test_missing_indicators_are_reported(cache, monkeypatch, capsys, files):
     assert checks == 0
 
 
-def test_partial_first_download_still_checks_for_updates(cache, monkeypatch, capsys):
+@pytest.mark.parametrize("recently_checked", [False, True])
+def test_interrupted_first_download_is_reported(
+    cache, monkeypatch, capsys, recently_checked
+):
     cache.mkdir()
     (cache / "tools.example_iocs.stix2").touch()
+    if recently_checked:
+        # A download records the check before it retrieves any file.
+        updates.IndicatorsUpdates().set_latest_check()
 
     output, checks = _run_check(monkeypatch, capsys)
 
+    assert INCOMPLETE in output
+    assert "`download-iocs`" in output
     assert NOT_DOWNLOADED not in output
+    assert checks == 0
+
+
+def test_completed_download_checks_for_updates(cache, monkeypatch, capsys):
+    cache.mkdir()
+    (cache / "tools.example_iocs.stix2").touch()
+    updates.IndicatorsUpdates().set_latest_update()
+
+    output, checks = _run_check(monkeypatch, capsys)
+
+    assert INCOMPLETE not in output
     assert "There are updates to your indicators files!" in output
     assert checks == 1
-
-
-def test_partial_first_download_respects_check_frequency(cache, monkeypatch, capsys):
-    cache.mkdir()
-    (cache / "tools.example_iocs.stix2").touch()
-    updater = updates.IndicatorsUpdates()
-    Path(updater.latest_check_path).write_text(str(int(time.time())), encoding="utf-8")
-
-    output, checks = _run_check(monkeypatch, capsys)
-
-    assert NOT_DOWNLOADED not in output
-    assert "Indicators updates checked recently" in output
-    assert checks == 0
