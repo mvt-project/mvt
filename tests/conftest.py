@@ -8,6 +8,7 @@ import logging
 import os
 import shutil
 import tempfile
+import time
 
 import pytest
 
@@ -71,6 +72,25 @@ def indicators_factory(indicator_file):
         return ind
 
     return f
+
+
+@pytest.fixture()
+def set_timezone(monkeypatch):
+    """Change the local timezone of the computer running MVT.
+
+    Use POSIX names such as "CET-1", which don't depend on the system's
+    timezone database.
+    """
+    if not hasattr(time, "tzset"):
+        pytest.skip("The local timezone can't be changed on this platform")
+
+    def f(name):
+        monkeypatch.setenv("TZ", name)
+        time.tzset()
+
+    yield f
+    monkeypatch.undo()
+    time.tzset()
 
 
 @pytest.fixture()
