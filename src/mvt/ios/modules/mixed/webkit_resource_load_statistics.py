@@ -136,6 +136,13 @@ class WebkitResourceLoadStatistics(IOSExtraction):
                     if timestamp is not None and timestamp >= 0:
                         result[f"{field}_isodate"] = convert_unix_to_iso(timestamp)
                 self.results.append(result)
+        except sqlite3.DatabaseError as exc:
+            # A damaged database must not hide those of the other apps.
+            self.log.warning(
+                "Unable to read all records of WebKit observations.db at path %s: %s",
+                db_path,
+                exc,
+            )
         finally:
             cur.close()
             conn.close()
