@@ -18,6 +18,10 @@ from mvt.android.cli import check_androidqf
 from mvt.android.cmd_check_androidqf import CmdAndroidCheckAndroidQF
 from mvt.android.modules.androidqf import ANDROIDQF_MODULES
 from mvt.android.modules.androidqf.aqf_log_timestamps import AQFLogTimestamps
+from mvt.android.modules.backup import BACKUP_MODULES
+from mvt.android.modules.bugreport import BUGREPORT_MODULES
+from mvt.android.modules.bugreport.mounts import Mounts as BugReportMounts
+from mvt.android.modules.intrusion_logs import INTRUSION_LOGS_MODULES
 from mvt.common.config import settings
 
 from .utils import get_artifact_folder
@@ -98,6 +102,26 @@ class TestCheckAndroidqfCommand:
         path = os.path.join(get_artifact_folder(), "androidqf")
         result = runner.invoke(check_androidqf, [path])
         assert result.exit_code == 0
+
+    @pytest.mark.parametrize(
+        "module_name, filename",
+        [("RootBinaries", "root_binaries.json"), ("Mounts", "mounts.json")],
+    )
+    def test_output_cannot_delete_acquisition_inputs(
+        self, tmp_path, module_name, filename, caplog
+    ):
+        source = tmp_path / filename
+        source.write_text('["/system/xbin/su"]')
+
+        result = CliRunner().invoke(
+            check_androidqf,
+            ["--module", module_name, "--output", str(tmp_path), str(tmp_path)],
+        )
+
+        assert result.exit_code == 1
+        assert "choose a separate output directory" in caplog.text
+        assert source.read_text() == '["/system/xbin/su"]'
+        assert list(tmp_path.iterdir()) == [source]
 
     def test_check_stores_nested_sms_urls(self, tmp_path):
         runner = CliRunner()
@@ -636,3 +660,145 @@ class TestAndroidQFHashesVerification:
 
         assert any("no entries" in msg for msg in self._warnings(caplog))
         assert not self._passed(caplog)
+
+
+@pytest.fixture()
+def acquisition_with_mounts(tmp_path):
+    """An acquisition whose bugreport contains no mount information."""
+    acquisition = tmp_path / "acquisition"
+    acquisition.mkdir()
+    (acquisition / "mounts.json").write_text(
+        json.dumps(["/dev/block/dm-1 on /system type ext4 (rw,seclabel)"]),
+        encoding="utf-8",
+    )
+    with zipfile.ZipFile(acquisition / "bugreport.zip", "w") as bugreport:
+        bugreport.writestr("dumpstate.txt", "")
+    return acquisition
+
+
+def test_empty_bugreport_mounts_keep_androidqf_mounts(
+    acquisition_with_mounts, tmp_path
+):
+    output = tmp_path / "output"
+
+    CmdAndroidCheckAndroidQF(
+        target_path=str(acquisition_with_mounts), results_path=str(output)
+    ).run()
+
+    mounts = json.loads((output / "mounts.json").read_text(encoding="utf-8"))
+    assert [mount["mount_point"] for mount in mounts] == ["/system"]
+    assert (output / "mounts_detected.json").is_file()
+
+
+def test_sub_command_module_keeps_files_of_androidqf_module(
+    acquisition_with_mounts, tmp_path, monkeypatch
+):
+    # Custom modules can still share a slug with a module of another command.
+    monkeypatch.setattr(BugReportMounts, "slug", "mounts")
+    output = tmp_path / "output"
+    output.mkdir()
+    (output / "mounts.json").write_text('["previous run"]', encoding="utf-8")
+
+    CmdAndroidCheckAndroidQF(
+        target_path=str(acquisition_with_mounts), results_path=str(output)
+    ).run()
+
+    mounts = json.loads((output / "mounts.json").read_text(encoding="utf-8"))
+    assert [mount["mount_point"] for mount in mounts] == ["/system"]
+
+
+def test_modules_run_by_check_androidqf_have_unique_slugs():
+    modules = {
+        *ANDROIDQF_MODULES,
+        *BACKUP_MODULES,
+        *BUGREPORT_MODULES,
+        *INTRUSION_LOGS_MODULES,
+    }
+
+    slugs = [module.get_slug() for module in modules]
+
+    assert len(slugs) == len(set(slugs))
+
+
+@pytest.fixture()
+def output_of_previous_run(tmp_path):
+    """An output folder with a result of every sub-command."""
+    output = tmp_path / "output"
+    output.mkdir()
+    for name in (
+        "bugreport_mounts.json",
+        "sms.json",
+        "sms_detected.json",
+        "security_event.json",
+        "unrelated.json",
+    ):
+        (output / name).write_text('["previous run"]', encoding="utf-8")
+    return output
+
+
+@pytest.mark.parametrize("use_zip", [False, True])
+@pytest.mark.parametrize("backup", [None, b"", b"ANDROID BACKUP\n5\n0\nnone\ncorrupt"])
+def test_skipped_sub_commands_drop_results_of_previous_run(
+    tmp_path, output_of_previous_run, use_zip, backup
+):
+    acquisition = tmp_path / "acquisition"
+    acquisition.mkdir()
+    (acquisition / "getprop.txt").write_text("", encoding="utf-8")
+    if backup is not None:
+        (acquisition / "backup.ab").write_bytes(backup)
+    target = str(acquisition)
+    if use_zip:
+        target = shutil.make_archive(target, "zip", acquisition)
+
+    CmdAndroidCheckAndroidQF(
+        target_path=target, results_path=str(output_of_previous_run)
+    ).run()
+
+    leftovers = {
+        path.name
+        for path in output_of_previous_run.iterdir()
+        if "previous run" in path.read_text(encoding="utf-8")
+    }
+    assert leftovers == {"unrelated.json"}
+
+
+def test_skipped_sub_commands_keep_results_of_modules_not_selected(
+    acquisition_with_mounts, output_of_previous_run
+):
+    (acquisition_with_mounts / "bugreport.zip").unlink()
+    previous = {path.name for path in output_of_previous_run.iterdir()}
+
+    CmdAndroidCheckAndroidQF(
+        target_path=str(acquisition_with_mounts),
+        results_path=str(output_of_previous_run),
+        module_name="RootBinaries",
+    ).run()
+
+    assert previous <= {path.name for path in output_of_previous_run.iterdir()}
+
+
+def test_rerun_logs_replaced_files_of_sub_commands_once(
+    acquisition_with_mounts, output_of_previous_run, caplog
+):
+    (output_of_previous_run / "mounts.json").write_text("[]", encoding="utf-8")
+    (output_of_previous_run / "command.log").write_text("", encoding="utf-8")
+
+    with caplog.at_level(logging.INFO, logger="mvt"):
+        CmdAndroidCheckAndroidQF(
+            target_path=str(acquisition_with_mounts),
+            results_path=str(output_of_previous_run),
+        ).run()
+
+    messages = [
+        message for message in caplog.messages if "of an earlier run" in message
+    ]
+    assert sorted(messages) == [
+        'Deleted "bugreport_mounts.json" of an earlier run',
+        'Deleted "security_event.json" of an earlier run',
+        'Deleted "sms.json" of an earlier run',
+        'Deleted "sms_detected.json" of an earlier run',
+        'Overwrote "mounts.json" of an earlier run',
+        f"The output folder {output_of_previous_run} already contains the output "
+        "of an earlier run. Every file of it which this run overwrites or deletes "
+        "will be logged.",
+    ]

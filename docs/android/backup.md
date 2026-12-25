@@ -41,6 +41,8 @@ If the backup is encrypted, MVT will prompt you to enter the password. A backup 
 $ mvt-android check-backup --backup-password "password123" --output /path/to/results/ /path/to/backup.ab
 ```
 
+If the output folder already contains the output of an earlier run, MVT asks before overwriting it. This also deletes results which the new run does not produce again; `command.log` lists every file which was overwritten or deleted. The same applies to the other commands with an `--output` option. Pass `--overwrite` to agree in advance, for example in a script. With `--non-interactive`, or without a terminal to answer from, MVT stops and leaves the folder as it is.
+
 Through the `--iocs` argument you can specify a [STIX2](https://oasis-open.github.io/cti-documentation/stix/intro) file defining a list of malicious indicators to check against the records extracted from the backup by MVT. Any matches will be highlighted in the terminal output.
 
 ## Alternative ways to unpack and check the backup

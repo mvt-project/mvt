@@ -10,8 +10,10 @@ import sys
 from datetime import datetime, timezone
 from functools import cached_property
 from heapq import heappop, heappush
+from pathlib import Path
 from typing import Any, Optional
 
+import click
 from rich.console import Console
 from rich.panel import Panel
 from rich.text import Text
@@ -19,7 +21,14 @@ from rich.text import Text
 from .alerts import AlertLevel, AlertStore
 from .config import settings
 from .indicators import Indicators
-from .module import EncryptedBackupError, MVTModule, run_module, save_timeline
+from .module import (
+    EncryptedBackupError,
+    MVTModule,
+    log_replaced_file,
+    run_module,
+    save_timeline,
+    validate_output_paths,
+)
 from .module_loader import (
     ModuleOrigin,
     get_module_logger,
@@ -34,6 +43,18 @@ from .utils import (
     get_sha256_from_file_path,
 )
 from .version import MVT_VERSION
+
+
+COMMAND_LOG = "command.log"
+# The files a run stores for the whole command, in addition to those of its
+# modules. Unlike them, the log is appended to.
+SUMMARY_FILES = (
+    "timeline.csv",
+    "alerts_timeline.csv",
+    "alerts.json",
+    "urls.json",
+    "info.json",
+)
 
 
 class Command:
@@ -80,6 +101,9 @@ class Command:
         # This list will contain all executed modules.
         # We can use this to reference e.g. self.executed[0].results.
         self.executed: list[MVTModule] = []
+        # Which module wrote each output file during this run. Sub-commands
+        # share it, because they save to the same folder.
+        self.saved_outputs: dict[str, MVTModule] = {}
         self.hashes = hashes
         self.hash_values: list[dict[str, Any]] = []
         self.timeline: ModuleTimeline = []
@@ -107,14 +131,98 @@ class Command:
                 )
                 sys.exit(1)
 
+    def _validate_storage(self, modules: list[type[MVTModule]]) -> None:
+        output_names = [COMMAND_LOG, *SUMMARY_FILES]
+        output_names.extend(
+            f"{module.get_slug()}{suffix}"
+            for module in modules
+            for suffix in (".json", "_detected.json")
+        )
+        try:
+            validate_output_paths(self.target_path, self.results_path, output_names)
+        except ValueError as exc:
+            self.log.error("%s", exc)
+            sys.exit(1)
+
+    def clear_previous_results(
+        self, modules: Optional[list[type[MVTModule]]] = None
+    ) -> None:
+        """Remove what an earlier run saved for the modules of this command.
+
+        Modules clear their own output when they run. This is for those which
+        never do, because their command is skipped or stops before reaching
+        them. Files saved during the current run are kept.
+        """
+        if not self.results_path:
+            return
+
+        if modules is None:
+            modules = self._ordered_modules() or []
+
+        for module in modules:
+            m = module(
+                target_path=self.target_path,
+                results_path=self.results_path,
+                module_options=self.module_options,
+                log=get_module_logger(module),
+            )
+            m.saved_outputs = self.saved_outputs
+            m._clear_saved_results()
+            m._log_previous_outputs()
+
+    def _previous_files(self) -> dict[str, Path]:
+        """Return the files an earlier run stored for the whole command.
+
+        A sub-command shares the folder of its parent, which looks for them.
+        """
+        if not self.results_path or self.sub_command:
+            return {}
+
+        paths = {
+            name: Path(self.results_path) / name
+            for name in (COMMAND_LOG, *SUMMARY_FILES)
+        }
+        return {name: path for name, path in paths.items() if path.exists()}
+
+    def confirm_overwrite(self, overwrite: bool = False) -> bool:
+        """Ask before a run replaces the output of an earlier one.
+
+        This is for the CLI to call before run(), which never asks. Returns
+        False if the output folder has to be left as it is.
+
+        :param overwrite: The analyst already agreed, so do not ask
+        """
+        # Asking makes no sense for a folder which run() rejects anyway.
+        self._validate_storage([])
+
+        if overwrite or not self._previous_files():
+            return True
+
+        if self.module_options.get("interactive", True):
+            try:
+                if click.confirm(
+                    f"The output folder {self.results_path} already contains the "
+                    "output of an earlier run. Overwriting it also deletes results "
+                    "which this run does not produce again. Overwrite it?"
+                ):
+                    return True
+            except click.Abort:
+                # Interrupted, or there is no terminal to answer from.
+                click.echo()
+
+        self.log.error(
+            "The output folder %s was left as it is. Choose another folder, or "
+            "pass --overwrite to overwrite it without being asked.",
+            self.results_path,
+        )
+        return False
+
     def _setup_logging(self):
         if not self.results_path:
             return
 
         logger = logging.getLogger("mvt")
-        file_handler = logging.FileHandler(
-            os.path.join(self.results_path, "command.log")
-        )
+        file_handler = logging.FileHandler(os.path.join(self.results_path, COMMAND_LOG))
         formatter = logging.Formatter(
             "%(asctime)s - %(name)s - %(levelname)s - %(message)s"
         )
@@ -142,30 +250,38 @@ class Command:
         else:
             is_utc = True
 
-        if len(self.timeline) > 0:
+        timeline_path = os.path.join(self.results_path, "timeline.csv")
+        if self.timeline:
             save_timeline(
                 self.timeline,
-                os.path.join(self.results_path, "timeline.csv"),
+                timeline_path,
                 is_utc=is_utc,
             )
+        else:
+            Path(timeline_path).unlink(missing_ok=True)
 
     def _store_alerts(self) -> None:
         if not self.results_path:
             return
 
         alerts = self.alertstore.as_json()
+        alerts_path = os.path.join(self.results_path, "alerts.json")
         if not alerts:
+            Path(alerts_path).unlink(missing_ok=True)
             return
 
-        alerts_path = os.path.join(self.results_path, "alerts.json")
         with open(alerts_path, "w+", encoding="utf-8") as handle:
             json.dump(alerts, handle, indent=4, cls=CustomJSONEncoder)
 
     def _store_urls(self) -> None:
-        if not self.results_path or not self.url_results:
+        if not self.results_path:
             return
 
         urls_path = os.path.join(self.results_path, "urls.json")
+        if not self.url_results:
+            Path(urls_path).unlink(missing_ok=True)
+            return
+
         with open(urls_path, "w", encoding="utf-8") as handle:
             json.dump(self.url_results, handle, indent=4, cls=CustomJSONEncoder)
 
@@ -712,6 +828,13 @@ class Command:
         return ordered
 
     def run(self) -> None:
+        # Reject an acquisition directory used as output before creating logs
+        # or removing any previous module output. Resolve path aliases too.
+        self._validate_storage([])
+
+        # Look for an earlier run before this one creates its own files.
+        previous_files = self._previous_files()
+
         # The output folder and its command.log exist for a run, so that
         # listing modules or rejecting a target leaves nothing behind.
         # Resolving the module list can warn, so the log comes first.
@@ -721,6 +844,16 @@ class Command:
         ordered_modules = self._ordered_modules()
         if ordered_modules is None:
             return
+
+        self._validate_storage(ordered_modules)
+
+        if previous_files:
+            self.log.warning(
+                "The output folder %s already contains the output of an earlier "
+                "run. Every file of it which this run overwrites or deletes "
+                "will be logged.",
+                self.results_path,
+            )
 
         # Read the indicators once the run is certain to happen, before
         # init() does any work on the target, so that a missing indicators
@@ -747,6 +880,7 @@ class Command:
                 module_options=self.module_options,
                 log=module_logger,
             )
+            m.saved_outputs = self.saved_outputs
             # Dependencies are keyed by the module class they declare, even
             # when it was replaced, so that a module asking for the results
             # of a replaced module receives those of its replacement.
@@ -774,6 +908,13 @@ class Command:
                     "The backup appears to be encrypted. "
                     "Please decrypt it first using `mvt-ios decrypt-backup`."
                 )
+                # The analysis stops here, so nothing replaces the output of a
+                # previous run, which does not describe this backup.
+                self.clear_previous_results(ordered_modules)
+                for name in SUMMARY_FILES:
+                    if name in previous_files:
+                        previous_files[name].unlink(missing_ok=True)
+                        log_replaced_file(self.log, previous_files[name])
                 return
 
             self.executed.append(m)
@@ -791,8 +932,13 @@ class Command:
         if self.sub_command:
             return
 
-        self._store_timeline()
-        self._store_alerts_timeline()
-        self._store_alerts()
-        self._store_urls()
-        self._store_info()
+        for name, store in (
+            ("timeline.csv", self._store_timeline),
+            ("alerts_timeline.csv", self._store_alerts_timeline),
+            ("alerts.json", self._store_alerts),
+            ("urls.json", self._store_urls),
+            ("info.json", self._store_info),
+        ):
+            store()
+            if name in previous_files:
+                log_replaced_file(self.log, previous_files[name])

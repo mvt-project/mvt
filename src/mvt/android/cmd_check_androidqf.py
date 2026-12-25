@@ -510,6 +510,22 @@ class CmdAndroidCheckAndroidQF(Command):
 
         raise FileNotFoundError(file_path)
 
+    def _clear_skipped_results(self, command: type[Command]) -> None:
+        """Remove the results an earlier run saved for a skipped sub-command.
+
+        Its modules do not run, so they cannot clear their own output, which
+        would be mistaken for results of this acquisition.
+        """
+        cmd = command(
+            results_path=self.results_path,
+            module_options=self.module_options,
+            sub_command=True,
+            custom_modules=self.custom_modules,
+            module_name=self.module_name,
+        )
+        cmd.saved_outputs = self.saved_outputs
+        cmd.clear_previous_results()
+
     def run_bugreport_cmd(self) -> bool:
         bugreport = None
         try:
@@ -518,6 +534,7 @@ class CmdAndroidCheckAndroidQF(Command):
             self.log.warning(
                 "Skipping bugreport modules as no bugreport.zip found in AndroidQF data."
             )
+            self._clear_skipped_results(CmdAndroidCheckBugreport)
             return False
         else:
             cmd = CmdAndroidCheckBugreport(
@@ -531,6 +548,7 @@ class CmdAndroidCheckAndroidQF(Command):
                 custom_modules=self.custom_modules,
                 module_name=self.module_name,
             )
+            cmd.saved_outputs = self.saved_outputs
             cmd.from_zip(bugreport)
             cmd.run()
 
@@ -550,6 +568,7 @@ class CmdAndroidCheckAndroidQF(Command):
             self.log.warning(
                 "Skipping backup modules as no backup.ab found in AndroidQF data."
             )
+            self._clear_skipped_results(CmdAndroidCheckBackup)
             return False
 
         cmd = CmdAndroidCheckBackup(
@@ -563,10 +582,12 @@ class CmdAndroidCheckAndroidQF(Command):
             custom_modules=self.custom_modules,
             module_name=self.module_name,
         )
+        cmd.saved_outputs = self.saved_outputs
         try:
             cmd.from_ab(backup)
         except InvalidAndroidBackup as exc:
             self.log.warning("Skipping backup modules: %s", exc)
+            self._clear_skipped_results(CmdAndroidCheckBackup)
             return False
 
         cmd.run()
@@ -589,6 +610,7 @@ class CmdAndroidCheckAndroidQF(Command):
                 "No intrusion_logs folder found in AndroidQF data, "
                 "skipping intrusion logs analysis."
             )
+            self._clear_skipped_results(CmdAndroidCheckIntrusionLogs)
             return False
 
         self.log.info(
@@ -608,6 +630,7 @@ class CmdAndroidCheckAndroidQF(Command):
                         "intrusion_logs directory not found at %s",
                         intrusion_logs_path,
                     )
+                    self._clear_skipped_results(CmdAndroidCheckIntrusionLogs)
                     return False
 
             elif self.__format == "zip" and self.__zip:
@@ -650,6 +673,7 @@ class CmdAndroidCheckAndroidQF(Command):
                 custom_modules=self.custom_modules,
                 module_name=self.module_name,
             )
+            cmd.saved_outputs = self.saved_outputs
             cmd.run()
 
             self.timeline.extend(cmd.timeline)

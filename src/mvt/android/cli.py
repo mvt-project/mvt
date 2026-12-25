@@ -33,6 +33,7 @@ from mvt.common.help import (
     HELP_MSG_MODULE,
     HELP_MSG_NONINTERACTIVE,
     HELP_MSG_OUTPUT,
+    HELP_MSG_OVERWRITE,
     HELP_MSG_STIX2,
     HELP_MSG_VERBOSE,
     HELP_MSG_VERBOSE_COMMAND,
@@ -141,6 +142,7 @@ def check_adb(ctx):
     help=HELP_MSG_IOC,
 )
 @click.option("--output", "-o", type=click.Path(exists=False), help=HELP_MSG_OUTPUT)
+@click.option("--overwrite", is_flag=True, help=HELP_MSG_OVERWRITE)
 @click.option("--list-modules", "-l", is_flag=True, help=HELP_MSG_LIST_MODULES)
 @click.option("--module", "-m", help=HELP_MSG_MODULE)
 @click.option(
@@ -169,6 +171,7 @@ def check_bugreport(
     ctx,
     iocs,
     output,
+    overwrite,
     list_modules,
     module,
     load_module,
@@ -202,6 +205,9 @@ def check_bugreport(
         cmd.list_modules()
         return
 
+    if not cmd.confirm_overwrite(overwrite):
+        ctx.exit(1)
+
     try:
         cmd.run()
     except BadZipFile as exc:
@@ -227,6 +233,7 @@ def check_bugreport(
     help=HELP_MSG_IOC,
 )
 @click.option("--output", "-o", type=click.Path(exists=False), help=HELP_MSG_OUTPUT)
+@click.option("--overwrite", is_flag=True, help=HELP_MSG_OVERWRITE)
 @click.option("--list-modules", "-l", is_flag=True, help=HELP_MSG_LIST_MODULES)
 @click.option(
     "--load-module",
@@ -246,6 +253,7 @@ def check_backup(
     ctx,
     iocs,
     output,
+    overwrite,
     list_modules,
     load_module,
     non_interactive,
@@ -278,6 +286,9 @@ def check_backup(
         cmd.list_modules()
         return
 
+    if not cmd.confirm_overwrite(overwrite):
+        ctx.exit(1)
+
     cmd.run()
     cmd.show_alerts_brief()
     cmd.show_support_message()
@@ -298,6 +309,7 @@ def check_backup(
     help=HELP_MSG_IOC,
 )
 @click.option("--output", "-o", type=click.Path(exists=False), help=HELP_MSG_OUTPUT)
+@click.option("--overwrite", is_flag=True, help=HELP_MSG_OVERWRITE)
 @click.option("--list-modules", "-l", is_flag=True, help=HELP_MSG_LIST_MODULES)
 @click.option("--module", "-m", help=HELP_MSG_MODULE)
 @click.option(
@@ -323,6 +335,7 @@ def check_androidqf(
     ctx,
     iocs,
     output,
+    overwrite,
     list_modules,
     module,
     load_module,
@@ -361,6 +374,9 @@ def check_androidqf(
         cmd.list_modules()
         return
 
+    if not cmd.confirm_overwrite(overwrite):
+        ctx.exit(1)
+
     cmd.run()
     cmd.show_alerts_brief()
     cmd.show_disable_adb_warning()
@@ -384,6 +400,7 @@ def check_androidqf(
     help=HELP_MSG_IOC,
 )
 @click.option("--output", "-o", type=click.Path(exists=False), help=HELP_MSG_OUTPUT)
+@click.option("--overwrite", is_flag=True, help=HELP_MSG_OVERWRITE)
 @click.option("--list-modules", "-l", is_flag=True, help=HELP_MSG_LIST_MODULES)
 @click.option("--module", "-m", help=HELP_MSG_MODULE)
 @click.option(
@@ -412,6 +429,7 @@ def check_intrusion_logs(
     ctx,
     iocs,
     output,
+    overwrite,
     list_modules,
     module,
     load_module,
@@ -442,6 +460,9 @@ def check_intrusion_logs(
     if list_modules:
         cmd.list_modules()
         return
+
+    if not cmd.confirm_overwrite(overwrite):
+        ctx.exit(1)
 
     cmd.run()
     cmd.show_alerts_brief()

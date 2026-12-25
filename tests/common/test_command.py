@@ -13,7 +13,11 @@ from click.testing import CliRunner
 
 from mvt.common.command import Command
 from mvt.common.indicators import Indicators
-from mvt.common.module import MVTModule
+from mvt.common.module import (
+    DatabaseNotFoundError,
+    EncryptedBackupError,
+    MVTModule,
+)
 
 
 class RecordingModule(MVTModule):
@@ -55,6 +59,59 @@ class URLRecordingModule(RecordingModule):
             "2026-07-29 12:00:00.000000",
             "test-chat",
         )
+
+
+class SavedOutputModule(RecordingModule):
+    def run(self):
+        if self.module_options.get("empty"):
+            return
+        self.results = [{"url": "https://example.org/previous"}]
+        if self.module_options.get("fail"):
+            raise DatabaseNotFoundError("No current database")
+
+    def check_indicators(self):
+        if self.results and not self.module_options.get("clean"):
+            self.alertstore.critical("Previous finding", "2026-07-29", self.results[0])
+
+    def collect_url_results(self):
+        for result in self.results:
+            self.add_url_result(result["url"], "2026-07-29", "test")
+
+    def serialize(self, result):
+        return {
+            "timestamp": "2026-07-29",
+            "module": self.__class__.__name__,
+            "event": "saved_output",
+            "data": result["url"],
+        }
+
+
+class EncryptionCheckModule(RecordingModule):
+    def run(self):
+        if self.module_options.get("encrypted"):
+            raise EncryptedBackupError("The backup is encrypted")
+
+
+class BeforeEncryptionCheckModule(SavedOutputModule):
+    pass
+
+
+def _replaced_files(caplog):
+    """Return what was logged about the files of an earlier run."""
+    return sorted(
+        record.getMessage().removesuffix(" of an earlier run")
+        for record in caplog.records
+        if record.getMessage().endswith(" of an earlier run")
+    )
+
+
+def _rerun_warnings(caplog):
+    return [
+        record
+        for record in caplog.records
+        if record.levelno == logging.WARNING
+        and "already contains the output of an earlier run" in record.getMessage()
+    ]
 
 
 class CustomIOSBackupModule(RecordingModule):
@@ -218,6 +275,77 @@ class TestCommand:
             cmd.run()
         assert (output_path / "command.log").is_file()
 
+    @pytest.mark.parametrize("alias", [False, True])
+    def test_output_cannot_be_the_acquisition_directory(
+        self, tmp_path, alias, caplog
+    ):
+        target = tmp_path / "acquisition"
+        target.mkdir()
+        source = target / "saved_output_module.json"
+        source.write_text('["source evidence"]')
+        output = target
+        if alias:
+            output = tmp_path / "output-alias"
+            output.symlink_to(target, target_is_directory=True)
+        cmd = RecordingCommand(
+            target_path=str(target), results_path=str(output), iocs=Indicators()
+        )
+        cmd.modules = [SavedOutputModule]
+
+        with pytest.raises(SystemExit) as raised:
+            cmd.run()
+
+        assert raised.value.code == 1
+        assert "choose a separate output directory" in caplog.text
+        assert source.read_text() == '["source evidence"]'
+        assert list(target.iterdir()) == [source]
+        assert not hasattr(cmd, "initialized")
+
+    def test_output_can_be_nested_under_the_acquisition(self, tmp_path):
+        target = tmp_path / "acquisition"
+        target.mkdir()
+        source = target / "saved_output_module.json"
+        source.write_text('["source evidence"]')
+        output = target / "results"
+        cmd = RecordingCommand(
+            target_path=str(target), results_path=str(output), iocs=Indicators()
+        )
+        cmd.modules = [SavedOutputModule]
+
+        cmd.run()
+
+        assert source.read_text() == '["source evidence"]'
+        assert (output / "saved_output_module.json").is_file()
+
+    @pytest.mark.parametrize(
+        "filename",
+        [
+            "command.log",
+            "info.json",
+            "alerts.json",
+            "alerts_timeline.csv",
+            "timeline.csv",
+            "urls.json",
+            "saved_output_module.json",
+            "saved_output_module_detected.json",
+        ],
+    )
+    def test_output_cannot_overwrite_an_input_file(self, tmp_path, filename, caplog):
+        source = tmp_path / filename
+        source.write_text('["source evidence"]')
+        cmd = RecordingCommand(
+            target_path=str(source), results_path=str(tmp_path), iocs=Indicators()
+        )
+        cmd.modules = [SavedOutputModule]
+
+        with pytest.raises(SystemExit) as raised:
+            cmd.run()
+
+        assert raised.value.code == 1
+        assert "choose a separate output directory" in caplog.text
+        assert source.read_text() == '["source evidence"]'
+        assert not hasattr(cmd, "initialized")
+
     def test_indicators_load_once_and_are_shared(self, indicator_file, monkeypatch):
         from mvt.common.config import settings
 
@@ -313,6 +441,178 @@ class TestCommand:
                 "source": "test-chat",
             }
         ]
+
+    @pytest.mark.parametrize("module_options", [{"empty": True}, {"fail": True}])
+    def test_rerun_drops_stale_owned_output(self, tmp_path, module_options):
+        owned_files = (
+            "saved_output_module.json",
+            "saved_output_module_detected.json",
+            "alerts.json",
+            "urls.json",
+            "timeline.csv",
+        )
+        unrelated = tmp_path / "another_module.json"
+        unrelated.write_text('["keep"]')
+        first = RecordingCommand(results_path=str(tmp_path), iocs=Indicators())
+        first.modules = [SavedOutputModule]
+        first.run()
+        assert all((tmp_path / name).is_file() for name in owned_files)
+
+        second = RecordingCommand(
+            results_path=str(tmp_path),
+            module_options=module_options,
+            iocs=Indicators(),
+        )
+        second.modules = [SavedOutputModule]
+        second.run()
+
+        assert not any((tmp_path / name).exists() for name in owned_files)
+        assert len((tmp_path / "alerts_timeline.csv").read_text().splitlines()) == 1
+        assert unrelated.read_text() == '["keep"]'
+
+    def test_rerun_with_records_but_no_alerts_drops_previous_detections(self, tmp_path):
+        for module_options in ({}, {"clean": True}):
+            cmd = RecordingCommand(
+                results_path=str(tmp_path),
+                module_options=module_options,
+                iocs=Indicators(),
+            )
+            cmd.modules = [SavedOutputModule]
+            cmd.run()
+
+        assert json.loads((tmp_path / "saved_output_module.json").read_text()) == [
+            {"url": "https://example.org/previous"}
+        ]
+        assert not (tmp_path / "saved_output_module_detected.json").exists()
+        assert not (tmp_path / "alerts.json").exists()
+        assert (tmp_path / "urls.json").is_file()
+        assert (tmp_path / "timeline.csv").is_file()
+
+    def test_encrypted_backup_drops_output_of_previous_run(self, tmp_path):
+        unrelated = tmp_path / "another_module.json"
+        unrelated.write_text('["keep"]')
+        for module_options in ({}, {"encrypted": True}):
+            cmd = RecordingCommand(
+                results_path=str(tmp_path),
+                module_options=module_options,
+                iocs=Indicators(),
+            )
+            cmd.modules = [
+                BeforeEncryptionCheckModule,
+                EncryptionCheckModule,
+                SavedOutputModule,
+            ]
+            cmd.run()
+
+        # What the second run saved before it stopped is kept.
+        assert {path.name for path in tmp_path.iterdir()} == {
+            "another_module.json",
+            "before_encryption_check_module.json",
+            "before_encryption_check_module_detected.json",
+            "command.log",
+        }
+
+    @pytest.mark.parametrize(
+        ("module_options", "replaced"),
+        [
+            (
+                {},
+                [
+                    'Overwrote "alerts.json"',
+                    'Overwrote "alerts_timeline.csv"',
+                    'Overwrote "info.json"',
+                    'Overwrote "saved_output_module.json"',
+                    'Overwrote "saved_output_module_detected.json"',
+                    'Overwrote "timeline.csv"',
+                    'Overwrote "urls.json"',
+                ],
+            ),
+            (
+                {"clean": True},
+                [
+                    'Deleted "alerts.json"',
+                    'Deleted "saved_output_module_detected.json"',
+                    'Overwrote "alerts_timeline.csv"',
+                    'Overwrote "info.json"',
+                    'Overwrote "saved_output_module.json"',
+                    'Overwrote "timeline.csv"',
+                    'Overwrote "urls.json"',
+                ],
+            ),
+            *(
+                (
+                    options,
+                    [
+                        'Deleted "alerts.json"',
+                        'Deleted "saved_output_module.json"',
+                        'Deleted "saved_output_module_detected.json"',
+                        'Deleted "timeline.csv"',
+                        'Deleted "urls.json"',
+                        'Overwrote "alerts_timeline.csv"',
+                        'Overwrote "info.json"',
+                    ],
+                )
+                for options in ({"empty": True}, {"fail": True})
+            ),
+        ],
+    )
+    def test_rerun_logs_every_replaced_file(
+        self, tmp_path, caplog, module_options, replaced
+    ):
+        def run(options):
+            cmd = RecordingCommand(
+                results_path=str(tmp_path), module_options=options, iocs=Indicators()
+            )
+            cmd.modules = [SavedOutputModule]
+            cmd.run()
+
+        with caplog.at_level(logging.INFO, logger="mvt"):
+            run({})
+            assert _replaced_files(caplog) == []
+            assert _rerun_warnings(caplog) == []
+
+            run(module_options)
+
+        assert _replaced_files(caplog) == replaced
+        assert len(_rerun_warnings(caplog)) == 1
+        # The log of the run is kept, and says what happened to the others.
+        command_log = (tmp_path / "command.log").read_text()
+        assert command_log.count("already contains the output of an earlier run") == 1
+        assert all(command_log.count(line) == 1 for line in replaced)
+
+    def test_encrypted_backup_logs_every_deleted_file(self, tmp_path, caplog):
+        with caplog.at_level(logging.INFO, logger="mvt"):
+            for module_options in ({}, {"encrypted": True}):
+                cmd = RecordingCommand(
+                    results_path=str(tmp_path),
+                    module_options=module_options,
+                    iocs=Indicators(),
+                )
+                cmd.modules = [EncryptionCheckModule, SavedOutputModule]
+                cmd.run()
+
+        assert len(_rerun_warnings(caplog)) == 1
+        assert _replaced_files(caplog) == [
+            'Deleted "alerts.json"',
+            'Deleted "alerts_timeline.csv"',
+            'Deleted "info.json"',
+            'Deleted "saved_output_module.json"',
+            'Deleted "saved_output_module_detected.json"',
+            'Deleted "timeline.csv"',
+            'Deleted "urls.json"',
+        ]
+
+    def test_unknown_module_does_not_announce_changes(self, tmp_path, caplog):
+        (tmp_path / "info.json").write_text("{}")
+        cmd = RecordingCommand(
+            results_path=str(tmp_path), module_name="Missing", iocs=Indicators()
+        )
+        cmd.modules = [SavedOutputModule]
+
+        cmd.run()
+
+        assert _rerun_warnings(caplog) == []
+        assert (tmp_path / "info.json").read_text() == "{}"
 
     def test_modules_run_in_stable_topological_order(self):
         cmd = RecordingCommand()

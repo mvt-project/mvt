@@ -9,6 +9,7 @@ import logging
 import os
 import re
 from dataclasses import asdict, is_dataclass
+from pathlib import Path
 from typing import Any, Dict, Optional, Sequence
 
 from .alerts import AlertStore
@@ -37,6 +38,42 @@ class EncryptedBackupError(Exception):
 
 class InsufficientPrivileges(Exception):
     pass
+
+
+def _is_same_file(first: Path, second: Path) -> bool:
+    """Compare what two paths lead to, as a folder can be mounted twice."""
+    try:
+        return first.samefile(second)
+    except OSError:
+        # Usually an output file or folder which does not exist yet.
+        return False
+
+
+def log_replaced_file(log: logging.Logger, path: Path) -> None:
+    """Record what became of a file which an earlier run had saved."""
+    action = "Overwrote" if path.exists() else "Deleted"
+    log.info('%s "%s" of an earlier run', action, path.name)
+
+
+def validate_output_paths(
+    target_path: Optional[str],
+    results_path: Optional[str],
+    output_names: Sequence[str] = (),
+) -> None:
+    """Reject output locations that would overwrite the acquisition itself."""
+    if not target_path or not results_path:
+        return
+
+    target = Path(target_path)
+    output = Path(results_path)
+    if _is_same_file(target, output) or (
+        target.is_file()
+        and any(_is_same_file(target, output / name) for name in output_names)
+    ):
+        raise ValueError(
+            "The output location overlaps the acquisition; "
+            "choose a separate output directory."
+        )
 
 
 class MVTModule:
@@ -90,6 +127,11 @@ class MVTModule:
         self.timeline: ModuleTimeline = []
         self.url_results: list[URLResult] = []
         self.dependency_modules: Dict[type["MVTModule"], "MVTModule"] = {}
+        # Which module wrote each output file. Commands share one dict between
+        # all the modules of a run, including those of their sub-commands.
+        self.saved_outputs: Dict[str, "MVTModule"] = {}
+        # Files of an earlier run which were removed and not yet logged.
+        self._previous_outputs: list[Path] = []
 
     def get_dependency_results(
         self, module_class: type["MVTModule"]
@@ -134,10 +176,46 @@ class MVTModule:
             }
         )
 
+    def _clear_saved_results(self) -> None:
+        """Remove only this module's output from a previous extraction.
+
+        Files another module saved during the current run are kept, so that a
+        module without results does not delete those of a module sharing its
+        slug.
+        """
+        if not self.results_path:
+            return
+
+        output_names = [
+            f"{self.get_slug()}{suffix}" for suffix in (".json", "_detected.json")
+        ]
+        validate_output_paths(self.target_path, self.results_path, output_names)
+        validate_output_paths(self.file_path, self.results_path, output_names)
+        for name in output_names:
+            owner = self.saved_outputs.get(name)
+            if owner is not None and owner is not self:
+                continue
+            path = Path(self.results_path) / name
+            if owner is None and path.exists():
+                self._previous_outputs.append(path)
+            path.unlink(missing_ok=True)
+            self.saved_outputs.pop(name, None)
+
+    def _log_previous_outputs(self) -> None:
+        """Log the files of an earlier run which this module replaced.
+
+        They are removed before the extraction, but only once it is over is it
+        known whether they were overwritten or deleted.
+        """
+        for path in self._previous_outputs:
+            log_replaced_file(self.log, path)
+        self._previous_outputs.clear()
+
     def save_to_json(self) -> None:
         if not self.results_path:
             return
 
+        self._clear_saved_results()
         name = self.get_slug()
 
         if self.results:
@@ -153,6 +231,7 @@ class MVTModule:
                 ]
             results_file_name = f"{name}.json"
             results_json_path = os.path.join(self.results_path, results_file_name)
+            self.saved_outputs[results_file_name] = self
             with open(results_json_path, "w", encoding="utf-8") as handle:
                 try:
                     json.dump(
@@ -169,10 +248,13 @@ class MVTModule:
         if self.alertstore.alerts:
             detected_file_name = f"{name}_detected.json"
             detected_json_path = os.path.join(self.results_path, detected_file_name)
+            self.saved_outputs[detected_file_name] = self
             with open(detected_json_path, "w", encoding="utf-8") as handle:
                 json.dump(
                     self.alertstore.as_json(), handle, indent=4, cls=CustomJSONEncoder
                 )
+
+        self._log_previous_outputs()
 
     def serialize(self, result: ModuleAtomicResult) -> ModuleSerializedResult:
         raise NotImplementedError
@@ -220,6 +302,10 @@ class MVTModule:
 
 def run_module(module: MVTModule) -> None:
     module.log.info("Running module %s...", module.__class__.__name__)
+
+    # Clear before extraction too: a missing or corrupt source must not leave
+    # a previous run's results behind when save_to_json() is never reached.
+    module._clear_saved_results()
 
     try:
         exec_or_profile("module.run()", globals(), locals())
@@ -294,6 +380,8 @@ def run_module(module: MVTModule) -> None:
             )
 
         module.save_to_json()
+    finally:
+        module._log_previous_outputs()
 
 
 def save_timeline(timeline: list, timeline_path: str, is_utc: bool = True) -> None:

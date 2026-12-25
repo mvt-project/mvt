@@ -11,6 +11,9 @@ from .base import BugReportModule
 class Mounts(MountsArtifact, BugReportModule):
     """Extract and deduplicate process mount namespaces from mountinfo."""
 
+    # check-androidqf runs this and its own Mounts module with one output folder.
+    slug = "bugreport_mounts"
+
     def run(self) -> None:
         mount_files = self._get_files_by_pattern("FS/proc/*/mountinfo")
         if not mount_files:
