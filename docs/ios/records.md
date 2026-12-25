@@ -2,6 +2,8 @@
 
 In this page you can find a (reasonably) up-to-date breakdown of the files created by MVT when performing an analysis of logs, backups or filesystem dumps.
 
+For guidance on interpreting warnings and alerts produced during an analysis, see [Investigating warnings and alerts from `mvt-ios`](warnings.md).
+
 ## Records extracted by `check-fs` or `check-backup`
 
 ### `analytics.json`
