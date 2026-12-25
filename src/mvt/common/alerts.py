@@ -218,7 +218,7 @@ class AlertStore:
 
         return alerts
 
-    def save_timeline(self, timeline_path: str) -> None:
+    def save_timeline(self, timeline_path: str, is_utc: bool = True) -> None:
         with open(timeline_path, "w", encoding="utf-8") as handle:
             csvoutput = csv.writer(
                 handle,
@@ -227,7 +227,11 @@ class AlertStore:
                 quoting=csv.QUOTE_ALL,
                 escapechar="\\",
             )
-            csvoutput.writerow(["Event Time", "Module", "Message", "Event"])
+            if is_utc:
+                timestamp_header = "UTC Timestamp"
+            else:
+                timestamp_header = "Device Local Timestamp"
+            csvoutput.writerow([timestamp_header, "Module", "Message", "Event"])
 
             timed_alerts = []
             for alert in self.alerts:

@@ -131,22 +131,20 @@ class Command:
         # And finally add the new one.
         logger.addHandler(file_handler)
 
+    def _timeline_is_utc(self) -> bool:
+        # We use local timestamps in the timeline on Android as many
+        # logs do not contain timezone information.
+        return not type(self).__name__.startswith("CmdAndroid")
+
     def _store_timeline(self) -> None:
         if not self.results_path:
             return
-
-        # We use local timestamps in the timeline on Android as many
-        # logs do not contain timezone information.
-        if type(self).__name__.startswith("CmdAndroid"):
-            is_utc = False
-        else:
-            is_utc = True
 
         if len(self.timeline) > 0:
             save_timeline(
                 self.timeline,
                 os.path.join(self.results_path, "timeline.csv"),
-                is_utc=is_utc,
+                is_utc=self._timeline_is_utc(),
             )
 
     def _store_alerts(self) -> None:
@@ -174,7 +172,9 @@ class Command:
             return
 
         alerts_timeline_path = os.path.join(self.results_path, "alerts_timeline.csv")
-        self.alertstore.save_timeline(alerts_timeline_path)
+        self.alertstore.save_timeline(
+            alerts_timeline_path, is_utc=self._timeline_is_utc()
+        )
 
     def _store_info(self) -> None:
         if not self.results_path:
