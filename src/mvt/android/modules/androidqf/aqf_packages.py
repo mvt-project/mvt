@@ -5,8 +5,9 @@
 
 import json
 import logging
+import re
 import time
-from typing import Optional
+from typing import Optional, TypeGuard
 
 from rich.progress import track
 
@@ -22,6 +23,12 @@ from mvt.common.module_types import ModuleAtomicResult, ModuleResults
 from mvt.common.virustotal import VTNoKey, VTQuotaExceeded, virustotal_lookup
 
 from .base import AndroidQFModule
+
+
+def _is_sha256(value: object) -> TypeGuard[str]:
+    return (
+        isinstance(value, str) and re.fullmatch(r"[0-9a-fA-F]{64}", value) is not None
+    )
 
 
 class AQFPackages(AndroidQFModule):
@@ -47,31 +54,44 @@ class AQFPackages(AndroidQFModule):
 
     def check_indicators(self) -> None:
         for result in self.results:
+            installed = result.get("installed")
+            if installed is True:
+                package_state = "an installed package"
+            elif installed is False:
+                package_state = "a package record (not installed)"
+            else:
+                package_state = "a package record (installation state unknown)"
+
             if result["name"] in ROOT_PACKAGES:
-                self.alertstore.medium(
-                    f'Found an installed package related to rooting/jailbreaking: "{result["name"]}"',
+                alert = (
+                    self.alertstore.low
+                    if installed is False
+                    else self.alertstore.medium
+                )
+                alert(
+                    f'Found {package_state} related to rooting/jailbreaking: "{result["name"]}"',
                     "",
                     result,
                 )
                 self._check_exact_indicators(result)
                 continue
 
-            # Detections for apps installed via unusual methods.
+            # Detections based on unusual installer metadata.
             if result["installer"] in THIRD_PARTY_STORE_INSTALLERS:
                 self.alertstore.info(
-                    f'Found a package installed via a third party store (installer="{result["installer"]}"): "{result["name"]}"',
+                    f'Found {package_state} with a third-party store installer (installer="{result["installer"]}"): "{result["name"]}"',
                     "",
                     result,
                 )
             elif result["installer"] in BROWSER_INSTALLERS:
                 self.alertstore.medium(
-                    f'Found a package installed via a browser (installer="{result["installer"]}"): "{result["name"]}"',
+                    f'Found {package_state} with the Android package installer (installer="{result["installer"]}"): "{result["name"]}"',
                     "",
                     result,
                 )
             elif result["installer"] == "null" and result["system"] is False:
                 self.alertstore.medium(
-                    f'Found a non-system package installed via adb or another method: "{result["name"]}"',
+                    f'Found {package_state} for a non-system app with no recorded installer (possible adb or another method): "{result["name"]}"',
                     "",
                     result,
                 )
@@ -97,9 +117,7 @@ class AQFPackages(AndroidQFModule):
             self._check_exact_indicators(result)
 
         if self.module_options.get("virustotal", False):
-            self.check_virustotal(
-                delay=self.module_options.get("virustotal_delay", 0)
-            )
+            self.check_virustotal(delay=self.module_options.get("virustotal_delay", 0))
 
     def _check_exact_indicators(self, result: ModuleAtomicResult) -> None:
         """Check exact matches independently of package heuristics."""
@@ -119,16 +137,20 @@ class AQFPackages(AndroidQFModule):
 
         for package_file in package_files:
             if not isinstance(package_file, dict):
-                self.log.warning("Invalid file metadata for package %s", result.get("name"))
+                self.log.warning(
+                    "Invalid file metadata for package %s", result.get("name")
+                )
                 continue
             file_hash = package_file.get("sha256")
-            if file_hash is not None and not isinstance(file_hash, str):
-                self.log.warning("Invalid SHA-256 metadata for package %s", result.get("name"))
-                file_hash = None
-            ioc_match = self.indicators.check_file_hash(file_hash or "")
-            if ioc_match:
-                self.alertstore.critical(
-                    ioc_match.message, "", result, matched_indicator=ioc_match.ioc
+            if _is_sha256(file_hash):
+                ioc_match = self.indicators.check_file_hash(file_hash)
+                if ioc_match:
+                    self.alertstore.critical(
+                        ioc_match.message, "", result, matched_indicator=ioc_match.ioc
+                    )
+            elif file_hash not in (None, ""):
+                self.log.warning(
+                    "Invalid SHA-256 metadata for package %s", result.get("name")
                 )
 
             if "certificate" not in package_file:
@@ -136,7 +158,9 @@ class AQFPackages(AndroidQFModule):
 
             certificate = package_file["certificate"]
             if not isinstance(certificate, dict):
-                self.log.warning("Invalid certificate metadata for package %s", result.get("name"))
+                self.log.warning(
+                    "Invalid certificate metadata for package %s", result.get("name")
+                )
                 continue
 
             # The keys generated by AndroidQF have a leading uppercase character.
@@ -145,12 +169,11 @@ class AQFPackages(AndroidQFModule):
                 if not isinstance(certificate_hash, str):
                     self.log.warning(
                         "Missing or invalid %s certificate metadata for package %s",
-                        hash_type, result.get("name"),
+                        hash_type,
+                        result.get("name"),
                     )
                     continue
-                ioc_match = self.indicators.check_app_certificate_hash(
-                    certificate_hash
-                )
+                ioc_match = self.indicators.check_app_certificate_hash(certificate_hash)
                 if ioc_match:
                     self.alertstore.critical(
                         ioc_match.message,
@@ -170,7 +193,7 @@ class AQFPackages(AndroidQFModule):
 
             for package_file in package.get("files", []):
                 file_hash = package_file.get("sha256")
-                if not file_hash:
+                if not _is_sha256(file_hash):
                     continue
 
                 files_by_hash.setdefault(file_hash, []).append((package, package_file))
