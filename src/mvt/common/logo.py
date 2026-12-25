@@ -40,13 +40,22 @@ def _check_version_updates(log: logging.Logger) -> None:
 def _check_indicator_updates(log: logging.Logger) -> None:
     ioc_updates = IndicatorsUpdates()
 
-    # Before proceeding, we check if we have downloaded an indicators index.
+    # Before proceeding, we check if we have completed a download of indicators.
     # If not, there's no point in proceeding with the updates check.
     if ioc_updates.get_latest_update() == 0:
-        rich_print(
-            "\t[bold]You have not yet downloaded any indicators, check "
-            "the `download-iocs` command![/bold]"
-        )
+        # An interrupted first download leaves files behind without an update
+        # timestamp.
+        if ioc_updates.has_downloaded_indicators():
+            rich_print(
+                "\t[bold]You have indicators, but no complete download of the "
+                "public ones. Run the `download-iocs` command to get them "
+                "all![/bold]"
+            )
+        else:
+            rich_print(
+                "\t[bold]You have not yet downloaded any indicators, check "
+                "the `download-iocs` command![/bold]"
+            )
         return
 
     # We only perform this check at a fixed frequency, in order to not

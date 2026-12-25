@@ -153,6 +153,11 @@ class CmdAndroidCheckBackup(Command):
         # Use a different local variable name to avoid any scoping issues
         backup_path: str = self.target_path  # type: ignore[has-type]
         self.log.info("Checking Android backup at path: %s", backup_path)
+        if not self.module_options.get("device_timezone"):
+            self.log.warning(
+                "A backup does not name the device timezone, so message times are "
+                "in UTC. Pass --timezone to convert them to the device's local time."
+            )
 
         if os.path.isfile(backup_path):
             self.__type = "ab"

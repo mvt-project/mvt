@@ -102,6 +102,45 @@ def test_androidqf_timezone_is_passed_to_the_bugreport(tmp_path, properties):
     assert record["file_timestamp_utc"] == "2023-03-10 10:38:10.000000"
 
 
+@pytest.mark.parametrize(
+    "properties, expected",
+    [
+        ("[persist.sys.timezone]: [Europe/Paris]\n", "2022-02-22 16:29:41.956000"),
+        ("[persist.sys.timezone]: [../Paris]\n", "2022-02-22 15:29:41.956000"),
+        ("", "2022-02-22 15:29:41.956000"),
+    ],
+    ids=["known", "malformed", "missing"],
+)
+def test_androidqf_timezone_is_passed_to_the_backup(
+    tmp_path, monkeypatch, indicators_factory, properties, expected
+):
+    monkeypatch.setattr(settings, "NETWORK_ACCESS_ALLOWED", False)
+    acquisition = tmp_path / "acquisition"
+    acquisition.mkdir()
+    (acquisition / "getprop.txt").write_text(properties)
+    shutil.copy(
+        os.path.join(get_artifact_folder(), "android_backup/backup3.ab"),
+        acquisition / "backup.ab",
+    )
+    results_path = tmp_path / "results"
+
+    CmdAndroidCheckAndroidQF(
+        target_path=str(acquisition),
+        results_path=str(results_path),
+        iocs=indicators_factory(domains=["google.com"]),
+        disable_version_check=True,
+        disable_indicator_check=True,
+    ).run()
+
+    (message,) = json.loads((results_path / "sms.json").read_text())
+    assert message["isodate_utc"] == "2022-02-22 15:29:41.956000"
+    with open(results_path / "alerts_timeline.csv", newline="") as handle:
+        (alert,) = [row for row in csv.DictReader(handle) if row["Module"] == "sms"]
+    assert alert["Event Time"] == expected
+    (url,) = json.loads((results_path / "urls.json").read_text())
+    assert url["timestamp"] == expected
+
+
 class TestCheckAndroidqfCommand:
     @pytest.mark.parametrize("use_zip", [False, True], ids=["folder", "zip"])
     def test_androidqf_process_list_and_log_files(self, tmp_path, use_zip):

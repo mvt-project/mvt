@@ -3,6 +3,7 @@
 # Use of this software is governed by the MVT License 1.1 that can be found at
 #   https://license.mvt.re/1.1/
 
+import datetime
 import sqlite3
 import shutil
 import tempfile
@@ -10,7 +11,11 @@ from pathlib import Path
 from typing import Any
 
 from mvt.common.module_types import ModuleAtomicResult, ModuleSerializedResult
-from mvt.common.utils import convert_chrometime_to_datetime, convert_datetime_to_iso
+from mvt.common.utils import (
+    convert_chrometime_to_datetime,
+    convert_datetime_to_iso,
+    convert_datetime_to_local_iso,
+)
 
 from .artifact import AndroidArtifact
 
@@ -26,6 +31,7 @@ class BrowserHistoryArtifact(AndroidArtifact):
         package: str,
         profile: str,
         source_path: str,
+        device_timezone: datetime.tzinfo = datetime.timezone.utc,
     ) -> None:
         cursor = connection.cursor()
         try:
@@ -48,6 +54,9 @@ class BrowserHistoryArtifact(AndroidArtifact):
             )
             for row in cursor:
                 timestamp = int(row[6])
+                visit_time = convert_chrometime_to_datetime(timestamp)
+                if visit_time:
+                    visit_time = visit_time.replace(tzinfo=datetime.timezone.utc)
                 self.results.append(
                     {
                         "id": row[0],
@@ -57,9 +66,12 @@ class BrowserHistoryArtifact(AndroidArtifact):
                         "typed_count": row[4],
                         "visit_id": row[5],
                         "timestamp": timestamp,
-                        "isodate": convert_datetime_to_iso(
-                            convert_chrometime_to_datetime(timestamp)
+                        "isodate": (
+                            convert_datetime_to_local_iso(visit_time, device_timezone)
+                            if visit_time
+                            else ""
                         ),
+                        "isodate_utc": convert_datetime_to_iso(visit_time),
                         "redirect_source": row[7],
                         "transition": row[8],
                         "browser": browser,
