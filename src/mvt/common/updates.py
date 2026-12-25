@@ -11,7 +11,7 @@ import re
 import shlex
 import stat
 import subprocess
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional, Tuple
 
@@ -271,9 +271,10 @@ class PluginUpdates:
         Compare time of the latest plugins check with current time.
         Returns bool and number of hours since the last check.
         """
-        now = datetime.now()
+        # Compare in UTC, because local times shift when daylight saving changes.
+        now = datetime.now(timezone.utc)
         latest_check_ts = self.get_latest_check()
-        latest_check_dt = datetime.fromtimestamp(latest_check_ts)
+        latest_check_dt = datetime.fromtimestamp(latest_check_ts, tz=timezone.utc)
 
         diff = now - latest_check_dt
         diff_hours = divmod(diff.total_seconds(), 3600)[0]
@@ -698,7 +699,11 @@ class IndicatorsUpdates:
             )
             return -1
 
-        latest_commit_dt = datetime.strptime(latest_commit_date, "%Y-%m-%dT%H:%M:%SZ")
+        # GitHub returns the date in UTC, but strptime() returns it without a
+        # timezone and timestamp() would treat it as local time.
+        latest_commit_dt = datetime.strptime(
+            latest_commit_date, "%Y-%m-%dT%H:%M:%SZ"
+        ).replace(tzinfo=timezone.utc)
         latest_commit_ts = int(latest_commit_dt.timestamp())
 
         return latest_commit_ts
@@ -708,9 +713,10 @@ class IndicatorsUpdates:
         Compare time of the latest indicator check with current time.
         Returns bool and number of hours since the last check.
         """
-        now = datetime.now()
+        # Compare in UTC, because local times shift when daylight saving changes.
+        now = datetime.now(timezone.utc)
         latest_check_ts = self.get_latest_check()
-        latest_check_dt = datetime.fromtimestamp(latest_check_ts)
+        latest_check_dt = datetime.fromtimestamp(latest_check_ts, tz=timezone.utc)
 
         diff = now - latest_check_dt
         diff_hours = divmod(diff.total_seconds(), 3600)[0]

@@ -73,7 +73,10 @@ class SafariBrowserState(IOSExtraction):
                 ioc_match = self.indicators.check_url(result["tab_url"])
                 if ioc_match:
                     self.alertstore.critical(
-                        ioc_match.message, "", result, matched_indicator=ioc_match.ioc
+                        ioc_match.message,
+                        result.get("last_viewed_timestamp") or "",
+                        result,
+                        matched_indicator=ioc_match.ioc,
                     )
                     continue
 
@@ -86,7 +89,7 @@ class SafariBrowserState(IOSExtraction):
                     if ioc_match:
                         self.alertstore.critical(
                             ioc_match.message,
-                            "",
+                            result.get("last_viewed_timestamp") or "",
                             result,
                             matched_indicator=ioc_match.ioc,
                         )
@@ -106,7 +109,7 @@ class SafariBrowserState(IOSExtraction):
                         tabs.last_viewed_time,
                         tab_sessions.session_data
                     FROM tabs
-                    JOIN tab_sessions ON tabs.uuid = tab_sessions.tab_uuid
+                    LEFT JOIN tab_sessions ON tabs.uuid = tab_sessions.tab_uuid
                     ORDER BY tabs.last_viewed_time;
                 """
                 )
@@ -138,7 +141,9 @@ class SafariBrowserState(IOSExtraction):
                     except plistlib.InvalidFileException:
                         pass
 
-                    if "SessionHistoryEntries" in session_data.get("SessionHistory", {}):
+                    if "SessionHistoryEntries" in session_data.get(
+                        "SessionHistory", {}
+                    ):
                         for session_entry in session_data["SessionHistory"].get(
                             "SessionHistoryEntries"
                         ):
