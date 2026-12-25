@@ -7,7 +7,6 @@ import io
 import itertools
 import logging
 import plistlib
-import re
 import sqlite3
 from typing import Any, Iterator, Optional
 
@@ -16,7 +15,7 @@ from mvt.common.module_types import (
     ModuleResults,
     ModuleSerializedResult,
 )
-from mvt.common.utils import convert_mactime_to_iso
+from mvt.common.utils import check_for_links, convert_mactime_to_iso
 
 from ..base import IOSExtraction
 
@@ -26,33 +25,6 @@ SHORTCUT_BACKUP_IDS = [
 SHORTCUT_ROOT_PATHS = [
     "private/var/mobile/Library/Shortcuts/Shortcuts.sqlite",
 ]
-
-
-# Quotes and angle brackets are not valid in a URL, but they surround URLs in
-# JSON, HTML and Markdown text.
-URL_REGEX = re.compile(r"https?://[^\s\"<>]+", re.IGNORECASE)
-URL_BRACKETS = {")": "(", "]": "[", "}": "{"}
-
-
-def _extract_urls(text: str) -> list[str]:
-    """Return the URLs in a text without the punctuation that follows them."""
-    urls = []
-    for url in URL_REGEX.findall(text):
-        unopened = {
-            closing: url.count(closing) - url.count(opening)
-            for closing, opening in URL_BRACKETS.items()
-        }
-        end = len(url)
-        while end:
-            last = url[end - 1]
-            if unopened.get(last, 0) > 0:
-                # Keep brackets that the URL itself opens, as in "/a_(b)".
-                unopened[last] -= 1
-            elif last not in "',.;\\":
-                break
-            end -= 1
-        urls.append(url[:end])
-    return urls
 
 
 def _iter_strings(value: Any) -> Iterator[str]:
@@ -188,7 +160,7 @@ class Shortcuts(IOSExtraction):
                     action["urls"] = [
                         url
                         for text in _iter_strings(action["parameters"])
-                        for url in _extract_urls(text)
+                        for url in check_for_links(text)
                     ]
                     actions.append(action)
                 shortcut["parsed_actions"] = len(actions)
