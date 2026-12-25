@@ -34,6 +34,12 @@ It is also possible to load STIX2 files automatically from the environment varia
 export MVT_STIX2="/home/user/IOC1.stix2:/home/user/IOC2.stix2"
 ```
 
+On Windows, separate the paths with `;` instead of `:`. In PowerShell:
+
+```powershell
+$env:MVT_STIX2 = "C:\Users\user\IOC1.stix2;C:\Users\user\IOC2.stix2"
+```
+
 ## Network Access
 
 When checking URL indicators, MVT follows recognized shortened URLs with an
