@@ -511,6 +511,16 @@ class IndicatorsUpdates:
         with open(self.latest_update_path, "w", encoding="utf-8") as handle:
             handle.write(str(timestamp))
 
+    def has_downloaded_indicators(self) -> bool:
+        """Check whether the indicators folder holds any STIX2 file."""
+        if not os.path.isdir(MVT_INDICATORS_FOLDER):
+            return False
+
+        return any(
+            name.lower().endswith(".stix2")
+            for name in os.listdir(MVT_INDICATORS_FOLDER)
+        )
+
     def get_remote_index(self) -> Optional[dict]:
         url = self.github_raw_url.format(
             self.index_owner, self.index_repo, self.index_branch, self.index_path
