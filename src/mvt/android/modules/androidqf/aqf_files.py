@@ -135,6 +135,14 @@ class AQFFiles(AndroidQFModule):
                         continue
                     data.append(json.loads(line))
 
+            if not data:
+                # AndroidQF writes `null` when it could not list any file.
+                self.log.warning(
+                    "The list of files in this acquisition is empty, so no files "
+                    "were checked. The collection of files probably failed."
+                )
+                break
+
             for file_data in data:
                 for ts in ["access_time", "changed_time", "modified_time"]:
                     if ts in file_data:
