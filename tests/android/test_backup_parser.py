@@ -37,6 +37,28 @@ class TestBackupParsing:
                 b"ANDROID BACKUP\n5\n0\nAES-256\ntruncated", password="password"
             )
 
+    @pytest.mark.parametrize("fields", [{}, {"date_sent": None}])
+    def test_parse_sms_without_date_sent(self, fields):
+        messages = [
+            {"body": "first", "date": "1735689600000", "date_sent": "0"},
+            {"body": "https://example.org/a", "date": "1735689601000", **fields},
+            {
+                "body": "https://example.org/b",
+                "date": "1735689602000",
+                "date_sent": "1735689601000",
+            },
+        ]
+
+        sms = parse_sms_file(zlib.compress(json.dumps(messages).encode()))
+
+        assert [message["direction"] for message in sms] == [
+            "received",
+            "unknown",
+            "sent",
+        ]
+        assert sms[1]["links"] == ["https://example.org/a"]
+        assert sms[2]["links"] == ["https://example.org/b"]
+
     def test_parsing_noencryption(self):
         file = get_artifact("android_backup/backup.ab")
         with open(file, "rb") as f:
