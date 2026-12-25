@@ -120,6 +120,10 @@ class DumpsysAccessibilityArtifact(AndroidArtifact):
                     )
                     service[self._state_field(state)] = True
                     service["accessibility_tool"] = "(A11yTool)" in inline
+                # AOSP opens and closes a section on one line. The lines after it,
+                # such as the shortcut targets of the next user, are not part of it.
+                if inline.count("}") > inline.count("{"):
+                    state = None
                 continue
 
             if not state:
