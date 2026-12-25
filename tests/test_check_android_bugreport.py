@@ -24,6 +24,14 @@ class TestCheckBugreportCommand:
         result = runner.invoke(check_bugreport, [path])
         assert result.exit_code == 0
 
+    def test_alerts_timeline_states_the_timezone(self, tmp_path):
+        path = os.path.join(get_artifact_folder(), "android_data/bugreport/")
+        result = CliRunner().invoke(check_bugreport, ["-o", str(tmp_path), path])
+        assert result.exit_code == 0
+
+        header = (tmp_path / "alerts_timeline.csv").read_text().splitlines()[0]
+        assert header.startswith('"Device Local Timestamp"')
+
     def test_invalid_zip_reports_clean_error(self, tmp_path):
         path = tmp_path / "invalid.zip"
         path.write_bytes(b"not a zip archive")
@@ -102,6 +110,31 @@ class TestCheckBugreportTimezone:
 
         assert file_timestamp == "2023-03-10 11:38:10.000000"
         assert "persist.sys.timezone not found" in caplog.text
+
+    def test_tombstone_time_stays_on_the_device_clock(self, tmp_path):
+        cmd, _ = _tombstone_timestamp(_bugreport_zip(tmp_path))
+        result = cmd.executed[0].results[0]
+
+        assert result["timestamp"] == "2021-09-29 17:43:49.000000"
+        assert result["timestamp_utc"] == "2021-09-29 15:43:49.000000"
+
+    def test_protobuf_without_a_time_gets_the_text_tombstone_time(self, tmp_path):
+        path = _bugreport_zip(tmp_path)
+        sample = "android_data/bugreport_tombstones/tombstone_empty_timestamp.pb"
+        with open(os.path.join(get_artifact_folder(), sample), "rb") as handle:
+            data = handle.read()
+        with zipfile.ZipFile(path, "a") as archive:
+            entry = zipfile.ZipInfo(
+                "FS/data/tombstones/tombstone_00.pb",
+                date_time=(2023, 3, 10, 11, 38, 10),
+            )
+            archive.writestr(entry, data)
+
+        cmd, _ = _tombstone_timestamp(path)
+        result = cmd.executed[0].results[0]
+
+        assert result["timestamp"] == "2021-09-29 17:43:49.000000"
+        assert result["timestamp_utc"] == "2021-09-29 15:43:49.000000"
 
     def test_unpacked_bugreport_warns_and_reads_mtimes_as_utc(self, tmp_path, caplog):
         unpacked = tmp_path / "bugreport"
