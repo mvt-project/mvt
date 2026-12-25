@@ -84,15 +84,18 @@ class SafariBrowserState(IOSExtraction):
                 continue
 
             for session_entry in result["session_data"]:
-                if "entry_url" in session_entry:
-                    ioc_match = self.indicators.check_url(session_entry["entry_url"])
-                    if ioc_match:
-                        self.alertstore.critical(
-                            ioc_match.message,
-                            result.get("last_viewed_timestamp") or "",
-                            result,
-                            matched_indicator=ioc_match.ioc,
-                        )
+                url = session_entry.get("entry_url")
+                original_url = session_entry.get("entry_original_url")
+                ioc_match = self.indicators.check_url(url)
+                if not ioc_match and original_url != url:
+                    ioc_match = self.indicators.check_url(original_url)
+                if ioc_match:
+                    self.alertstore.critical(
+                        ioc_match.message,
+                        result.get("last_viewed_timestamp") or "",
+                        result,
+                        matched_indicator=ioc_match.ioc,
+                    )
 
     def _process_browser_state_db(self, db_path):
         conn = self._open_sqlite_db(db_path)
@@ -158,10 +161,14 @@ class SafariBrowserState(IOSExtraction):
                             session_entries.append(
                                 {
                                     "entry_title": session_entry.get(
-                                        "SessionHistoryEntryOriginalURL"
+                                        "SessionHistoryEntryTitle"
                                     ),
                                     "entry_url": session_entry.get(
                                         "SessionHistoryEntryURL"
+                                    ),
+                                    # The URL requested first, before any redirect.
+                                    "entry_original_url": session_entry.get(
+                                        "SessionHistoryEntryOriginalURL"
                                     ),
                                     "data_length": data_length,
                                 }
