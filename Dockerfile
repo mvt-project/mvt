@@ -35,7 +35,7 @@ RUN apt-get update \
   && rm -rf /var/lib/apt/lists/*
 
 # Install MVT and pymobiledevice3. Native build dependencies are needed on ARM64.
-ARG PYMOBILEDEVICE3_VERSION=11.83.2
+ARG PYMOBILEDEVICE3_VERSION=11.78.0
 COPY . mvt/
 RUN apt-get update \
   && apt-get install -y --no-install-recommends build-essential python3-dev libssl-dev \
