@@ -43,7 +43,12 @@ class MVTSettings(BaseSettings):
         default=None, description="Default password to use to decrypt Android backups"
     )
     STIX2: Optional[str] = Field(
-        default=None, description="List of directories where STIX2 files are stored"
+        default=None,
+        description=(
+            "List of STIX2 files, or directories searched recursively for them, "
+            "separated by the path separator of the system (':' on Linux and "
+            "macOS, ';' on Windows)"
+        ),
     )
     VT_API_KEY: Optional[str] = Field(
         default=None, description="API key to use for VirusTotal lookups"
