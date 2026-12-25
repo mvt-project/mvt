@@ -36,6 +36,8 @@ With AndroidQF the analysis process is split into a separate data collection and
 
 By separating artifact collection from forensic analysis, this approach ensures a more reliable and scalable methodology for Android forensic investigations.
 
+The same workflow applies to Wear OS watches, which are Android-based and expose ADB over Wi-Fi: see [Check a Wear OS Device](wearos.md).
+
 For more information, refer to the [AndroidQF project documentation](https://github.com/mvt-project/androidqf).
 
 ### VirusTotal package lookups
