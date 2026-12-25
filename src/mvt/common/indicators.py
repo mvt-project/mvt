@@ -68,7 +68,7 @@ class Indicators:
         if not settings.STIX2:
             return
 
-        paths = settings.STIX2.split(":")
+        paths = settings.STIX2.split(os.pathsep)
         for path in paths:
             if os.path.isfile(path) and path.lower().endswith(".stix2"):
                 self.parse_stix2(path)
