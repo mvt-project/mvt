@@ -40,10 +40,16 @@ class TestBackupParsing:
     @pytest.mark.parametrize("fields", [{}, {"date_sent": None}])
     def test_parse_sms_without_date_sent(self, fields):
         messages = [
-            {"body": "first", "date": "1735689600000", "date_sent": "0"},
-            {"body": "https://example.org/a", "date": "1735689601000", **fields},
+            {"body": "first", "type": "1", "date": "1735689600000", "date_sent": "0"},
+            {
+                "body": "https://example.org/a",
+                "type": "1",
+                "date": "1735689601000",
+                **fields,
+            },
             {
                 "body": "https://example.org/b",
+                "type": "2",
                 "date": "1735689602000",
                 "date_sent": "1735689601000",
             },
@@ -53,7 +59,7 @@ class TestBackupParsing:
 
         assert [message["direction"] for message in sms] == [
             "received",
-            "unknown",
+            "received",
             "sent",
         ]
         assert sms[1]["links"] == ["https://example.org/a"]
