@@ -3,12 +3,16 @@
 # Use of this software is governed by the MVT License 1.1 that can be found at
 #   https://license.mvt.re/1.1/
 
+import csv
+import hashlib
+import io
 import json
 import logging
 import os
 import shutil
 import tempfile
 import zipfile
+import zlib
 from pathlib import Path
 from typing import List, Optional
 
@@ -97,9 +101,12 @@ class CmdAndroidCheckAndroidQF(Command):
         elif os.path.isfile(self.target_path):
             self.__format = "zip"
             self.__zip = zipfile.ZipFile(self.target_path)
-            self.__files = self.__zip.namelist()
+            self.__files = [
+                entry.filename for entry in self.__zip.infolist() if not entry.is_dir()
+            ]
 
         self._load_acquisition_context()
+        self._verify_hashes()
 
     def _load_acquisition_context(self) -> None:
         """Pass AndroidQF acquisition metadata to nested commands and modules."""
@@ -116,7 +123,14 @@ class CmdAndroidCheckAndroidQF(Command):
                     context["started"] = metadata.get("started")
                     context["adb_host_public_key"] = metadata.get("adb_host_public_key")
                     break
-            except (json.JSONDecodeError, OSError, TypeError, UnicodeDecodeError):
+            except (
+                json.JSONDecodeError,
+                OSError,
+                TypeError,
+                UnicodeDecodeError,
+                zipfile.BadZipFile,
+                zlib.error,
+            ):
                 self.log.warning(
                     'Unable to read AndroidQF acquisition metadata "%s"', file_path
                 )
@@ -133,12 +147,268 @@ class CmdAndroidCheckAndroidQF(Command):
                         file_path
                     ).decode("utf-8")
                     break
-                except (OSError, UnicodeDecodeError):
+                except (OSError, UnicodeDecodeError, zipfile.BadZipFile, zlib.error):
                     self.log.warning(
                         'Unable to read AndroidQF ADB host key "%s"', file_path
                     )
 
         self.module_options["androidqf_acquisition"] = context
+
+    def _sha256_file(self, file_path: str) -> str:
+        """Compute the lowercase SHA-256 hex digest of an acquisition entry."""
+        digest = hashlib.sha256()
+        if self.__format == "zip" and self.__zip:
+            with self.__zip.open(file_path) as handle:
+                for chunk in iter(lambda: handle.read(65536), b""):
+                    digest.update(chunk)
+            return digest.hexdigest()
+
+        if self.__format == "dir" and self.target_path:
+            parent_path = Path(self.target_path).absolute().parent.as_posix()
+            with open(os.path.join(parent_path, file_path), "rb") as handle:
+                for chunk in iter(lambda: handle.read(65536), b""):
+                    digest.update(chunk)
+            return digest.hexdigest()
+
+        raise FileNotFoundError(file_path)
+
+    @staticmethod
+    def _normalize_entry_name(name: str) -> str:
+        """Normalize an acquisition path or manifest entry to forward slashes."""
+        norm = name.replace("\\", "/")
+        while norm.startswith("./"):
+            norm = norm[2:]
+        return norm.lstrip("/")
+
+    @staticmethod
+    def _entry_dir(norm_path: str) -> str:
+        """Return the directory prefix (with trailing slash) of a normalized path."""
+        return norm_path.rsplit("/", 1)[0] + "/" if "/" in norm_path else ""
+
+    def _acquisition_root(self, norm_files: List[str], norm_hashes: str) -> str:
+        """Return the prefix of the directory that holds the whole acquisition."""
+        if self.__format == "dir" and self.target_path:
+            # Directory entries are stored relative to the parent of the target.
+            return Path(self.target_path).absolute().name + "/"
+
+        # A ZIP may wrap the acquisition in one or more top-level folders.
+        # acquisition.json marks the acquisition root; fall back to hashes.csv.
+        metadata_files = [
+            norm_path
+            for norm_path in norm_files
+            if norm_path.rsplit("/", 1)[-1] == "acquisition.json"
+        ]
+        if metadata_files:
+            shallowest = min(metadata_files, key=lambda f: f.count("/"))
+            return self._entry_dir(shallowest)
+
+        hashes_dir = self._entry_dir(norm_hashes)
+        if hashes_dir and all(
+            norm_path.startswith(hashes_dir) for norm_path in norm_files
+        ):
+            return hashes_dir
+        return ""
+
+    def _verify_hashes(self) -> None:
+        """Verify hashes.csv from AndroidQF acquisitions before modules run."""
+        hashes_files = [
+            file_path
+            for file_path in self.__files
+            if file_path.replace("\\", "/").rsplit("/", 1)[-1] == "hashes.csv"
+        ]
+        if not hashes_files:
+            self.log.info(
+                "No hashes.csv integrity file found in AndroidQF acquisition; "
+                "skipping integrity verification."
+            )
+            return
+
+        # Prefer the shallowest hashes.csv entry if multiple exist.
+        hashes_file = min(hashes_files, key=lambda f: f.replace("\\", "/").count("/"))
+        norm_hashes = hashes_file.replace("\\", "/")
+        if len(hashes_files) > 1:
+            self.log.warning(
+                "AndroidQF integrity check: %d hashes.csv files found; verifying "
+                'against "%s" only.',
+                len(hashes_files),
+                hashes_file,
+            )
+
+        try:
+            raw_csv = self._get_file_content(hashes_file).decode("utf-8-sig")
+        except (OSError, UnicodeDecodeError, zipfile.BadZipFile, zlib.error) as exc:
+            self.log.warning(
+                'Unable to read AndroidQF hashes.csv "%s": %s. '
+                "Integrity could not be verified.",
+                hashes_file,
+                exc,
+            )
+            return
+
+        norm_files = [file_path.replace("\\", "/") for file_path in self.__files]
+        root = self._acquisition_root(norm_files, norm_hashes)
+        manifest_dir = self._entry_dir(norm_hashes)
+        manifest_rel_dir = (
+            manifest_dir[len(root) :] if manifest_dir.startswith(root) else ""
+        )
+
+        issues_found = 1 if len(hashes_files) > 1 else 0
+
+        # Index every acquisition entry relative to the acquisition root, so a
+        # nested hashes.csv cannot hide files stored outside its own directory.
+        archive_entries: dict[str, str] = {}
+        for file_path, norm_path in zip(self.__files, norm_files):
+            if norm_path == norm_hashes:
+                continue
+            if root and not norm_path.startswith(root):
+                self.log.warning(
+                    'AndroidQF integrity check: entry "%s" is outside the '
+                    'acquisition root "%s" and was not verified.',
+                    file_path,
+                    root,
+                )
+                issues_found += 1
+                continue
+            rel_path = norm_path[len(root) :]
+            if rel_path in archive_entries:
+                self.log.warning(
+                    'AndroidQF integrity check: duplicate archive filename "%s" '
+                    "in the acquisition.",
+                    rel_path,
+                )
+                issues_found += 1
+                continue
+            archive_entries[rel_path] = file_path
+
+        expected_hashes: dict[str, str] = {}
+        try:
+            rows = list(csv.reader(io.StringIO(raw_csv)))
+        except csv.Error as exc:
+            self.log.warning(
+                'AndroidQF integrity check: unable to parse hashes.csv "%s": %s. '
+                "Integrity could not be verified.",
+                hashes_file,
+                exc,
+            )
+            return
+
+        for row_idx, row in enumerate(rows, start=1):
+            if not row or all(not cell.strip() for cell in row):
+                continue
+            if len(row) < 2:
+                self.log.warning(
+                    "AndroidQF integrity check: malformed row %d in hashes.csv.",
+                    row_idx,
+                )
+                issues_found += 1
+                continue
+
+            entry_name = self._normalize_entry_name(row[0].strip())
+            expected_digest = row[1].strip().lower()
+            if (
+                row_idx == 1
+                and entry_name.lower() in {"file", "filename", "entry", "path", "name"}
+                and expected_digest in {"sha256", "hash", "digest"}
+            ):
+                continue
+
+            if not entry_name or not expected_digest:
+                self.log.warning(
+                    "AndroidQF integrity check: incomplete row %d in hashes.csv.",
+                    row_idx,
+                )
+                issues_found += 1
+                continue
+
+            # Accept manifest paths written relative to the ZIP root (with the
+            # acquisition folder prefix) as well as paths relative to the
+            # directory that contains hashes.csv.
+            if (
+                root
+                and entry_name.startswith(root)
+                and entry_name not in archive_entries
+            ):
+                stripped = entry_name[len(root) :]
+                if stripped in archive_entries:
+                    entry_name = stripped
+            if (
+                manifest_rel_dir
+                and entry_name not in archive_entries
+                and manifest_rel_dir + entry_name in archive_entries
+            ):
+                entry_name = manifest_rel_dir + entry_name
+
+            if entry_name in expected_hashes:
+                self.log.warning(
+                    'AndroidQF integrity check: duplicate manifest entry "%s" '
+                    "in hashes.csv (row %d).",
+                    entry_name,
+                    row_idx,
+                )
+                issues_found += 1
+                continue
+
+            expected_hashes[entry_name] = expected_digest
+
+        if not expected_hashes:
+            self.log.warning(
+                "AndroidQF integrity check: no entries to verify in hashes.csv."
+            )
+            issues_found += 1
+
+        verified_count = 0
+        for entry_name, expected_digest in expected_hashes.items():
+            matched_path = archive_entries.get(entry_name)
+            if matched_path is None:
+                self.log.warning(
+                    'AndroidQF integrity check: listed entry "%s" is missing from the acquisition.',
+                    entry_name,
+                )
+                issues_found += 1
+                continue
+
+            try:
+                actual_digest = self._sha256_file(matched_path)
+            except (OSError, zipfile.BadZipFile, zlib.error) as exc:
+                self.log.warning(
+                    'AndroidQF integrity check: unable to hash "%s": %s',
+                    entry_name,
+                    exc,
+                )
+                issues_found += 1
+                continue
+
+            if actual_digest != expected_digest:
+                self.log.warning(
+                    'AndroidQF integrity check: SHA-256 mismatch for "%s" (expected %s, got %s).',
+                    entry_name,
+                    expected_digest,
+                    actual_digest,
+                )
+                issues_found += 1
+            else:
+                verified_count += 1
+
+        for rel_path in sorted(archive_entries):
+            if rel_path not in expected_hashes:
+                self.log.warning(
+                    'AndroidQF integrity check: unlisted entry "%s" found in the acquisition.',
+                    rel_path,
+                )
+                issues_found += 1
+
+        if issues_found == 0:
+            self.log.info(
+                "AndroidQF integrity check passed: all %d entries in hashes.csv verified.",
+                verified_count,
+            )
+        else:
+            self.log.warning(
+                "AndroidQF integrity check did not pass: %d issue(s) found, "
+                "%d entry(ies) verified.",
+                issues_found,
+                verified_count,
+            )
 
     def module_init(self, module: AndroidQFModule) -> None:  # type: ignore[override]
         if self.__format == "zip" and self.__zip:
@@ -262,6 +532,7 @@ class CmdAndroidCheckAndroidQF(Command):
                 sub_command=True,
                 custom_modules=self.custom_modules,
                 jobs=self.jobs,
+                module_name=self.module_name,
             )
             cmd.from_zip(bugreport)
             cmd.run()
@@ -294,6 +565,7 @@ class CmdAndroidCheckAndroidQF(Command):
             sub_command=True,
             custom_modules=self.custom_modules,
             jobs=self.jobs,
+            module_name=self.module_name,
         )
         try:
             cmd.from_ab(backup)
@@ -381,6 +653,7 @@ class CmdAndroidCheckAndroidQF(Command):
                 sub_command=True,
                 custom_modules=self.custom_modules,
                 jobs=self.jobs,
+                module_name=self.module_name,
             )
             cmd.run()
 

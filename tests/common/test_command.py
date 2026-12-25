@@ -7,20 +7,19 @@ import json
 import logging
 import threading
 import time
+from datetime import datetime, timedelta, timezone
 from io import StringIO
+from unittest.mock import patch
 
 import pytest
+from click.testing import CliRunner
 from rich.console import Console
 
 from mvt.common.command import Command
 from mvt.common.config import settings
 from mvt.common.log import MVTLogHandler
-from mvt.common.module import EncryptedBackupError, MVTModule
-from unittest.mock import patch
-
-from click.testing import CliRunner
-
 from mvt.common.indicators import Indicators
+from mvt.common.module import EncryptedBackupError, MVTModule
 
 
 class RecordingModule(MVTModule):
@@ -1163,3 +1162,16 @@ class TestCommand:
             cmd.run()
 
         assert "both use the slug" not in caplog.text
+
+
+@pytest.mark.parametrize("local_timezone", ["UTC0", "CET-1", "EST5"])
+def test_info_date_is_utc(local_timezone, tmp_path, set_timezone):
+    set_timezone(local_timezone)
+    command = Command(results_path=str(tmp_path))
+
+    command._store_info()
+
+    info = json.loads((tmp_path / "info.json").read_text(encoding="utf-8"))
+    date = datetime.strptime(info["date"], "%Y-%m-%d %H:%M:%S.%f")
+    age = datetime.now(timezone.utc) - date.replace(tzinfo=timezone.utc)
+    assert timedelta(0) <= age < timedelta(minutes=5)

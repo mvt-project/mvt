@@ -10,7 +10,7 @@ import queue
 import sys
 import threading
 from concurrent.futures import Future, ThreadPoolExecutor
-from datetime import datetime
+from datetime import datetime, timezone
 from functools import cached_property
 from heapq import heappop, heappush
 from typing import Any, Optional
@@ -197,7 +197,8 @@ class Command:
         info: dict[str, Any] = {
             "target_path": target_path,
             "mvt_version": MVT_VERSION,
-            "date": convert_datetime_to_iso(datetime.now()),
+            # In UTC, because the date is stored without a timezone.
+            "date": convert_datetime_to_iso(datetime.now(timezone.utc)),
             "ioc_files": [],
             "hashes": [],
         }
