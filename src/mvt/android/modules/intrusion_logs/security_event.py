@@ -338,14 +338,11 @@ class SecurityEvent(IntrusionLogsModule):
                             matched_indicator=ioc.ioc,
                         )
 
-                    # Also check process components after the first colon
+                    # Also check each component of the process name
                     # Example: "com.google.android.webview:sandboxed_process0:org.chromium.content.app.SandboxedProcessService0:0"
-                    # We want to check "sandboxed_process0" and subsequent components
+                    # The first one is the package that started the process
                     if ":" in process_name:
-                        components = process_name.split(":")
-                        for component in components[
-                            1:
-                        ]:  # Skip the first component (main package name)
+                        for component in process_name.split(":"):
                             if component:
                                 ioc = self.indicators.check_app_id(component)
                                 if ioc:
