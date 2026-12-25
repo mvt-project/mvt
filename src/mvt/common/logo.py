@@ -47,8 +47,9 @@ def _check_indicator_updates(log: logging.Logger) -> None:
         # timestamp.
         if ioc_updates.has_downloaded_indicators():
             rich_print(
-                "\t[bold]Your indicators download is incomplete, run "
-                "the `download-iocs` command again![/bold]"
+                "\t[bold]You have indicators, but no complete download of the "
+                "public ones. Run the `download-iocs` command to get them "
+                "all![/bold]"
             )
         else:
             rich_print(

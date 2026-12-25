@@ -5,7 +5,7 @@ import pytest
 from mvt.common import logo, updates
 
 NOT_DOWNLOADED = "You have not yet downloaded any indicators"
-INCOMPLETE = "Your indicators download is incomplete"
+INCOMPLETE = "You have indicators, but no complete download of the public ones"
 
 
 @pytest.fixture
