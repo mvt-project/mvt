@@ -51,6 +51,17 @@ def test_load_all_events_preserves_unknown_top_level_event(tmp_path):
     }
 
 
+def test_load_all_events_reads_text_files_as_utf_8(tmp_path, windows_encoding):
+    event = {"adb_sync_recv_file": {"path": "/sdcard/Download/写真.jpg"}}
+    (tmp_path / "events.txt").write_text(
+        json.dumps({"security_event": event}, ensure_ascii=False), encoding="utf-8"
+    )
+
+    module = IntrusionLogsModule(target_path=str(tmp_path))
+
+    assert module.load_all_events(str(tmp_path)) == {"security_event": [event]}
+
+
 def test_check_intrusion_logs_warns_about_unknown_top_level_event_type(
     tmp_path, caplog
 ):

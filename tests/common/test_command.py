@@ -892,3 +892,13 @@ def test_info_date_is_utc(local_timezone, tmp_path, set_timezone):
     date = datetime.strptime(info["date"], "%Y-%m-%d %H:%M:%S.%f")
     age = datetime.now(timezone.utc) - date.replace(tzinfo=timezone.utc)
     assert timedelta(0) <= age < timedelta(minutes=5)
+
+
+def test_command_log_is_utf_8(tmp_path, windows_encoding):
+    command = Command(results_path=str(tmp_path), log=logging.getLogger("mvt"))
+    command._setup_logging()
+
+    command.log.warning("Suspicious attachment 写真.jpg")
+
+    command_log = (tmp_path / "command.log").read_text(encoding="utf-8")
+    assert "Suspicious attachment 写真.jpg" in command_log
