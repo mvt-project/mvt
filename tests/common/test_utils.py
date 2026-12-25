@@ -6,8 +6,10 @@
 import json
 import logging
 import os
-from datetime import datetime
+from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
+
+import pytest
 
 from mvt.common.log import MVTLogHandler
 from mvt.common.utils import (
@@ -20,6 +22,7 @@ from mvt.common.utils import (
     convert_unix_to_utc_datetime,
     generate_hashes_from_path,
     get_sha256_from_file_path,
+    get_zoneinfo_or_utc,
     init_logging,
     set_verbose_logging,
 )
@@ -65,6 +68,29 @@ class TestDateConversions:
             convert_datetime_to_local_iso(converted, ZoneInfo("Europe/Paris"))
             == "2021-07-18 02:00:00.000000"
         )
+
+    def test_convert_datetime_at_the_limit_to_local_iso(self):
+        latest = datetime.max.replace(tzinfo=timezone.utc)
+        assert (
+            convert_datetime_to_local_iso(latest, ZoneInfo("Asia/Tokyo"))
+            == "9999-12-31 23:59:59.999999"
+        )
+
+    @pytest.mark.parametrize(
+        "name, expected, warnings",
+        [
+            ("Europe/Paris", ZoneInfo("Europe/Paris"), 0),
+            (None, timezone.utc, 0),
+            ("", timezone.utc, 0),
+            ("Mars/Olympus_Mons", timezone.utc, 1),
+            ("../Paris", timezone.utc, 1),
+            ("Europe", timezone.utc, 1),
+        ],
+        ids=["known", "missing", "empty", "unknown", "malformed", "directory"],
+    )
+    def test_get_zoneinfo_or_utc(self, caplog, name, expected, warnings):
+        assert get_zoneinfo_or_utc(name, logging.getLogger("test")) == expected
+        assert caplog.text.count("Unknown device timezone") == warnings
 
     def test_convert_datetime_to_iso(self):
         converted = convert_unix_to_utc_datetime(TEST_DATE_EPOCH)

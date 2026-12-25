@@ -3,6 +3,7 @@
 # Use of this software is governed by the MVT License 1.1 that can be found at
 #   https://license.mvt.re/1.1/
 
+import datetime
 import io
 import json
 import tarfile
@@ -12,7 +13,12 @@ from cryptography.hazmat.primitives import hashes, padding
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
 
-from mvt.common.utils import check_for_links, convert_unix_to_iso
+from mvt.common.utils import (
+    check_for_links,
+    convert_datetime_to_local_iso,
+    convert_unix_to_iso,
+    convert_unix_to_utc_datetime,
+)
 
 PBKDF2_KEY_SIZE = 32
 
@@ -229,9 +235,10 @@ def parse_tar_for_sms(data):
     return res
 
 
-def parse_sms_file(data):
+def parse_sms_file(data, device_timezone=datetime.timezone.utc):
     """
     Parse an SMS or MMS file extracted from a backup
+    "isodate" is in the given timezone, "isodate_utc" in UTC
     Returns a list of SMS or MMS entries
     """
     res = []
@@ -253,8 +260,15 @@ def parse_sms_file(data):
         # The backup writer preserves provider dates: seconds for MMS,
         # milliseconds for SMS. date_sent is a timestamp, not a direction flag.
         timestamp = int(entry["date"])
-        entry["isodate"] = convert_unix_to_iso(
-            timestamp if is_mms else timestamp / 1000
+        seconds = timestamp if is_mms else timestamp / 1000
+        # Empty if the date is out of range.
+        entry["isodate_utc"] = convert_unix_to_iso(seconds)
+        entry["isodate"] = (
+            convert_datetime_to_local_iso(
+                convert_unix_to_utc_datetime(seconds), device_timezone
+            )
+            if entry["isodate_utc"]
+            else ""
         )
         directions = MMS_MESSAGE_DIRECTIONS if is_mms else SMS_MESSAGE_DIRECTIONS
         message_type = entry.get("msg_box" if is_mms else "type")
