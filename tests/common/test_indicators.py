@@ -471,6 +471,7 @@ class TestIndicators:
         assert ind.total_ioc_count == 9
 
     def test_env_stix_multiple_paths(self, indicator_file, tmp_path, mocker, caplog):
+        mocker.patch.object(os, "pathsep", ";")
         second_file = shutil.copy(indicator_file, tmp_path / "second.stix2")
         mocker.patch.object(
             settings, "STIX2", os.pathsep.join([indicator_file, str(second_file)])
