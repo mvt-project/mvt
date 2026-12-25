@@ -4,6 +4,7 @@
 #   https://license.mvt.re/1.1/
 
 import datetime
+import json
 import logging
 import os
 import shutil
@@ -23,6 +24,16 @@ class TestCheckBugreportCommand:
         path = os.path.join(get_artifact_folder(), "android_data/bugreport/")
         result = runner.invoke(check_bugreport, [path])
         assert result.exit_code == 0
+
+    def test_info_states_the_output_schema_version(self, tmp_path):
+        path = os.path.join(get_artifact_folder(), "android_data/bugreport/")
+        output = tmp_path / "output"
+
+        result = CliRunner().invoke(check_bugreport, ["--output", str(output), path])
+
+        assert result.exit_code == 0
+        info = json.loads((output / "info.json").read_text(encoding="utf-8"))
+        assert info["output_schema_version"] == 2
 
     def test_invalid_zip_reports_clean_error(self, tmp_path):
         path = tmp_path / "invalid.zip"
