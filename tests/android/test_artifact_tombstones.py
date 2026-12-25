@@ -3,12 +3,14 @@
 # Use of this software is governed by the MVT License 1.1 that can be found at
 #   https://license.mvt.re/1.1/
 import datetime
+import logging
 import os
 
 import pytest
 
 from mvt.android.artifacts.tombstone_crashes import TombstoneCrashArtifact
 from mvt.android.parsers.proto.tombstone import Tombstone
+from mvt.common.indicators import Indicators
 
 from ..utils import get_artifact
 
@@ -110,6 +112,108 @@ class TestTombstoneCrashArtifact:
             == "/vendor/bin/hw/android.hardware.media.c2@1.2-mediatek"
         )
 
+    @pytest.mark.parametrize(
+        ("process", "ioc_type", "ioc"),
+        [
+            ("/system/bin/adbd", "processes", "adbd"),
+            ("/data/local/tmp/implant", "processes", "implant"),
+            ("com.example.implant", "app_ids", "com.example.implant"),
+            ("com.example.implant:remote", "app_ids", "com.example.implant"),
+        ],
+    )
+    @pytest.mark.parametrize(
+        "cmdline",
+        [
+            # Android 11 and older do not write a Cmdline line.
+            "",
+            "Cmdline: {process}\n",
+            "Cmdline: {process} --config /data/local/tmp/config\n",
+        ],
+    )
+    def test_check_process_of_text_tombstone(
+        self, indicator_file, cmdline, process, ioc_type, ioc
+    ):
+        tombstone_artifact = TombstoneCrashArtifact()
+        content = (
+            "Build fingerprint: 'test'\n"
+            "Revision: '0'\n"
+            "ABI: 'arm64'\n"
+            "Timestamp: 2021-09-29 17:43:49+0200\n"
+            + cmdline.format(process=process)
+            + f"pid: 9850, tid: 9893, name: worker  >>> {process} <<<\n"
+            "uid: 10123\n"
+            "signal 6 (SIGABRT), code -1 (SI_QUEUE), fault addr --------\n"
+        )
+        tombstone_artifact.parse(
+            "tombstone_00", datetime.datetime(2021, 9, 29), content.encode()
+        )
+        indicators = Indicators(log=logging.getLogger())
+        indicators.parse_stix2(indicator_file)
+        tombstone_artifact.indicators = indicators
+
+        tombstone_artifact.check_indicators()
+        assert tombstone_artifact.alertstore.alerts == []
+
+        indicators.ioc_collections[0][ioc_type].append(ioc)
+        tombstone_artifact.check_indicators()
+        alerts = tombstone_artifact.alertstore.alerts
+        assert [alert.matched_indicator.value for alert in alerts] == [ioc]
+
+    @pytest.mark.parametrize(
+        ("ioc", "matches"), [("implant", ["implant"]), ("config", [])]
+    )
+    def test_check_process_of_text_tombstone_without_binary_path(
+        self, indicator_file, ioc, matches
+    ):
+        tombstone_artifact = TombstoneCrashArtifact()
+        content = (
+            "Build fingerprint: 'test'\n"
+            "Revision: '0'\n"
+            "ABI: 'arm64'\n"
+            "Timestamp: 2021-09-29 17:43:49+0200\n"
+            "Cmdline: /bin/implant --config /tmp/config\n"
+            "pid: 9850, tid: 9893, name: worker\n"
+            "uid: 10123\n"
+            "signal 6 (SIGABRT), code -1 (SI_QUEUE), fault addr --------\n"
+        )
+        tombstone_artifact.parse(
+            "tombstone_00", datetime.datetime(2021, 9, 29), content.encode()
+        )
+        result = tombstone_artifact.results[0]
+        assert result["binary_path"] is None
+
+        indicators = Indicators(log=logging.getLogger())
+        indicators.parse_stix2(indicator_file)
+        indicators.ioc_collections[0]["processes"].append(ioc)
+        tombstone_artifact.indicators = indicators
+
+        tombstone_artifact.check_indicators()
+        alerts = tombstone_artifact.alertstore.alerts
+        assert [alert.matched_indicator.value for alert in alerts] == matches
+        assert result["command_line"] == ["/bin/implant", "--config", "/tmp/config"]
+
+    def test_check_process_of_protobuf_tombstone(self, indicator_file):
+        with open(get_artifact("android_data/tombstone_process.pb"), "rb") as f:
+            tombstone = Tombstone().parse(f.read())
+        tombstone.command_line = ["com.example.implant"]
+
+        tombstone_artifact = TombstoneCrashArtifact()
+        tombstone_artifact.parse_protobuf(
+            "tombstone_00.pb", datetime.datetime(2023, 4, 12), bytes(tombstone)
+        )
+        indicators = Indicators(log=logging.getLogger())
+        indicators.parse_stix2(indicator_file)
+        indicators.ioc_collections[0]["app_ids"].append("com.example.implant")
+        tombstone_artifact.indicators = indicators
+
+        tombstone_artifact.check_indicators()
+        assert len(tombstone_artifact.alertstore.alerts) == 1
+        assert (
+            tombstone_artifact.alertstore.alerts[0].event_time
+            == tombstone_artifact.results[0]["timestamp"]
+            != ""
+        )
+
     @pytest.mark.skip(reason="Not implemented yet")
     def test_tombtone_kernel_parsing(self):
         tombstone_artifact = TombstoneCrashArtifact()
@@ -196,17 +300,3 @@ class TestTombstoneCrashArtifact:
         assert result.get("pid") == 11111
         assert result.get("uid") == 2000
         assert result.get("signal_info", {}).get("name") == "SIGILL"
-
-    def test_tombstone_pb_empty_file(self):
-        """Test that empty (0 bytes) tombstone files are handled gracefully."""
-        artifact_path = "android_data/bugreport_tombstones/tombstone_empty_file.pb"
-        file = get_artifact(artifact_path)
-        with open(file, "rb") as f:
-            data = f.read()
-
-        # Verify the file is actually empty
-        assert len(data) == 0, "Test file should be empty (0 bytes)"
-
-        # Empty files should be skipped in the module (not parsed)
-        # The actual skipping happens in the Tombstones module's run() method
-        # This test verifies that empty data is detectable
