@@ -187,3 +187,18 @@ class TestApplicationsModule:
         m._parse_itunes_metadata(str(metadata_path))
 
         assert m.results[0]["isodate"] == "2026-08-01 10:00:00.000000"
+
+    @pytest.mark.parametrize(
+        "metadata",
+        [
+            {},
+            {"com.apple.iTunesStore.downloadInfo": {}},
+            {"com.apple.iTunesStore.downloadInfo": {"purchaseDate": ""}},
+        ],
+    )
+    def test_missing_purchase_date_does_not_create_timestamp(self, metadata):
+        module = Applications()
+
+        module._parse_itunes_timestamp(metadata)
+
+        assert "isodate" not in metadata
