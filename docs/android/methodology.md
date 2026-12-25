@@ -36,6 +36,8 @@ With AndroidQF the analysis process is split into a separate data collection and
 
 By separating artifact collection from forensic analysis, this approach ensures a more reliable and scalable methodology for Android forensic investigations.
 
+The same workflow applies to Wear OS watches, which are Android-based and expose ADB over Wi-Fi: see [Check a Wear OS Device](wearos.md).
+
 For more information, refer to the [AndroidQF project documentation](https://github.com/mvt-project/androidqf).
 
 ### VirusTotal package lookups
@@ -53,6 +55,15 @@ To avoid exhausting free VirusTotal API quotas, MVT waits 16 seconds between pac
 ```bash
 mvt-android check-androidqf --virustotal --delay 30 /path/to/androidqf-output
 ```
+
+### Magisk modules
+
+When an AndroidQF acquisition contains an opted-in Magisk module collection,
+`check-androidqf` parses each available `module.prop` and reports the module ID,
+name, version, author, and description. It also reports whether Magisk's
+`disable`, `remove`, or `update` state markers were present. If AndroidQF could
+not completely check the state markers, MVT reports the module state as unknown
+instead of assuming that the module was enabled.
 
 ## Android Intrusion Logs
 
