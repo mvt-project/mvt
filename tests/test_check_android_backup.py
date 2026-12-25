@@ -17,6 +17,15 @@ TEST_BACKUP_PASSWORD = "123456"
 
 
 class TestCheckAndroidBackupCommand:
+    def test_alerts_timeline_header_does_not_claim_a_timezone(self, tmp_path):
+        # Backup SMS dates are in UTC, unlike other Android times.
+        path = os.path.join(get_artifact_folder(), "android_backup/backup.ab")
+        result = CliRunner().invoke(check_backup, ["-o", str(tmp_path), path])
+        assert result.exit_code == 0
+
+        header = (tmp_path / "alerts_timeline.csv").read_text().splitlines()[0]
+        assert header.startswith('"Event Time"')
+
     def test_check_encrypted_backup_prompt_valid(self, mocker):
         """Prompt for password on CLI"""
         prompt_mock = mocker.patch(
