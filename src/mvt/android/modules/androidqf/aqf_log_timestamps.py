@@ -6,7 +6,6 @@
 import datetime
 import logging
 import os
-import zoneinfo
 from typing import Optional
 
 from mvt.android.artifacts.file_timestamps import FileTimestampsArtifact
@@ -38,17 +37,6 @@ class AQFLogTimestamps(FileTimestampsArtifact, AndroidQFModule):
             log=log,
             results=results,
         )
-
-    def _get_zoneinfo(self) -> datetime.tzinfo:
-        """Return the device timezone, or UTC if it is unknown."""
-        name = self._get_device_timezone()
-        if not name:
-            return datetime.timezone.utc
-        try:
-            return zoneinfo.ZoneInfo(name)
-        except (ValueError, zoneinfo.ZoneInfoNotFoundError):
-            self.log.warning("Unknown device timezone %s, using UTC", name)
-            return datetime.timezone.utc
 
     def _get_file_modification_time(
         self, file_path: str, device_timezone: datetime.tzinfo = datetime.timezone.utc

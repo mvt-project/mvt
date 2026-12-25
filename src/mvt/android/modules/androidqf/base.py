@@ -3,10 +3,12 @@
 # Use of this software is governed by the MVT License 1.1 that can be found at
 #   https://license.mvt.re/1.1/
 
+import datetime
 import fnmatch
 import logging
 import os
 import zipfile
+import zoneinfo
 from typing import List, Optional
 
 from mvt.common.module import MVTModule
@@ -93,6 +95,18 @@ class AndroidQFModule(MVTModule):
             "Some timestamps and timeline data may be incorrect."
         )
         return None
+
+    def _get_zoneinfo(self) -> datetime.tzinfo:
+        """Return the device timezone, or UTC if it is unknown."""
+        name = self._get_device_timezone()
+        if not name:
+            self.log.warning("Unable to determine device timezone, using UTC")
+            return datetime.timezone.utc
+        try:
+            return zoneinfo.ZoneInfo(name)
+        except (ValueError, zoneinfo.ZoneInfoNotFoundError):
+            self.log.warning("Unknown device timezone %s, using UTC", name)
+            return datetime.timezone.utc
 
     def _get_file_content(self, file_path):
         if self.archive:

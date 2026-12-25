@@ -79,6 +79,24 @@ def convert_datetime_to_iso(date_time: Optional[datetime.datetime]) -> str:
     return date_time.strftime("%Y-%m-%d %H:%M:%S.%f")
 
 
+def convert_datetime_to_local_iso(
+    date_time: datetime.datetime, timezone: datetime.tzinfo
+) -> str:
+    """Converts a datetime to an ISO string on the clock of another timezone.
+
+    :param date_time: Timezone-aware datetime.
+    :type date_time: datetime.datetime
+    :param timezone: Timezone to convert to, such as the one of the device.
+    :type timezone: datetime.tzinfo
+    :returns: ISO datetime string in YYYY-mm-dd HH:MM:SS.ms format, in the given
+        timezone and without an offset.
+    :rtype: str
+
+    """
+    # Without tzinfo, convert_datetime_to_iso() does not convert back to UTC.
+    return convert_datetime_to_iso(date_time.astimezone(timezone).replace(tzinfo=None))
+
+
 def convert_unix_to_utc_datetime(
     timestamp: Union[int, float, str],
 ) -> datetime.datetime:
