@@ -69,7 +69,9 @@ class Tombstones(TombstoneCrashArtifact, BugReportModule):
                 try:
                     data = self._get_file_content(file_path)
                     if not data:
-                        self.log.debug("Skipping empty tombstone file %s (0 bytes)", file_path)
+                        self.log.debug(
+                            "Skipping empty tombstone file %s (0 bytes)", file_path
+                        )
                         source_info["error"] = "empty tombstone"
                         parsed_sources[source] = source_info
                         continue
@@ -98,6 +100,10 @@ class Tombstones(TombstoneCrashArtifact, BugReportModule):
                 for key, value in text_record.items():
                     if canonical.get(key) in (None, "", [], {}):
                         canonical[key] = value
+                # A protobuf without a timestamp falls back to the time of its
+                # file. The text tombstone still states when the crash happened.
+                if canonical["timestamp"] == canonical["file_timestamp"]:
+                    canonical["timestamp"] = text_record["timestamp"]
 
             differences = {}
             protobuf_record = source_records.get("protobuf")
