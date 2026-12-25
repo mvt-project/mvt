@@ -3,8 +3,10 @@
 # Use of this software is governed by the MVT License 1.1 that can be found at
 #   https://license.mvt.re/1.1/
 
+import io
 import json
 import logging
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -49,6 +51,53 @@ def test_load_all_events_preserves_unknown_top_level_event(tmp_path):
             }
         ]
     }
+
+
+def _dns_log(hostname):
+    return json.dumps({"dns_event": {"event_time": 1, "hostname": hostname}})
+
+
+@pytest.mark.parametrize("damaged", ["nested_zip", "log_file"])
+def test_damaged_zip_entry_does_not_hide_later_logs(tmp_path, caplog, damaged):
+    inner = io.BytesIO()
+    with zipfile.ZipFile(inner, "w") as archive:
+        archive.writestr("inner.txt", _dns_log("nested.example"))
+
+    name, content = {
+        "nested_zip": ("damaged.zip", inner.getvalue()[:40]),
+        "log_file": ("damaged.txt", _dns_log("damaged.example").encode()),
+    }[damaged]
+    target = tmp_path / "logs.zip"
+    with zipfile.ZipFile(target, "w") as archive:
+        archive.writestr("day1.zip", inner.getvalue())
+        archive.writestr(name, content)
+        archive.writestr("day3.txt", _dns_log("later.example"))
+    if damaged == "log_file":
+        # Change the stored bytes so that they no longer match their checksum.
+        target.write_bytes(
+            target.read_bytes().replace(b"damaged.example", b"changed.example")
+        )
+
+    module = IntrusionLogsModule(target_path=str(target))
+    with caplog.at_level(logging.WARNING):
+        events = module.load_all_events(str(target))
+
+    assert [event["hostname"] for event in events["dns_event"]] == [
+        "nested.example",
+        "later.example",
+    ]
+    assert f"Skipping damaged zip entry {name}" in caplog.text
+
+
+def test_invalid_zip_target_is_reported(tmp_path, caplog):
+    target = tmp_path / "logs.zip"
+    target.write_bytes(b"not a zip")
+
+    module = IntrusionLogsModule(target_path=str(target))
+    with caplog.at_level(logging.WARNING):
+        assert module.load_all_events(str(target)) == {}
+
+    assert "Skipping invalid zip" in caplog.text
 
 
 def test_check_intrusion_logs_warns_about_unknown_top_level_event_type(
