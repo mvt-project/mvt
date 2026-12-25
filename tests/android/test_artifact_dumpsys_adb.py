@@ -5,6 +5,8 @@
 
 import base64
 
+import pytest
+
 from mvt.android.artifacts.dumpsys_adb import DumpsysADBArtifact
 from mvt.android.modules.bugreport.dumpsys_adb_state import DumpsysADBState
 from mvt.common.alerts import AlertLevel
@@ -401,6 +403,31 @@ class TestDumpsysADBStateAlerts:
 
         # 17:00 UTC is 19:00 in Paris in June.
         assert module.alertstore.alerts[0].event_time == "2025-06-18 19:00:00.000000"
+
+    @pytest.mark.parametrize(
+        "timezone", ["Mars/Olympus_Mons", "../Paris"], ids=["unknown", "invalid"]
+    )
+    def test_key_alert_time_is_utc_with_an_unusable_timezone(self, timezone, caplog):
+        key = {
+            "key": b"QUJDRA==",
+            "user": "host@example",
+            "fingerprint": "fingerprint",
+            "last_connected": "1750266000000",
+        }
+        module = DumpsysADBState(
+            module_options={
+                "androidqf_acquisition": {},
+                "device_timezone": timezone,
+            },
+            results=[{"keystore": [key, {**key, "key": b"RUZHSA=="}]}],
+        )
+
+        module.check_indicators()
+
+        assert [alert.event_time for alert in module.alertstore.alerts] == [
+            "2025-06-18 17:00:00.000000"
+        ] * 2
+        assert caplog.text.count("Unknown device timezone") == 1
 
     def test_missing_androidqf_host_key_creates_low_alert(self):
         trusted_key = {
