@@ -13,9 +13,9 @@ from functools import lru_cache
 from typing import Any, Dict, Iterator, List, Optional, Sequence
 
 import ahocorasick
-from appdirs import user_data_dir
 
 from .config import settings
+from .folders import user_data_dir
 from .url import URL
 
 # MVT_DATA_FOLDER in the environment relocates the downloaded indicators and
@@ -68,7 +68,7 @@ class Indicators:
         if not settings.STIX2:
             return
 
-        paths = settings.STIX2.split(":")
+        paths = settings.STIX2.split(os.pathsep)
         for path in paths:
             if os.path.isfile(path) and path.lower().endswith(".stix2"):
                 self.parse_stix2(path)

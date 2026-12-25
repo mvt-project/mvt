@@ -53,6 +53,7 @@ class TestShortcutsModule:
             {"WFTextActionText": f"{URL}\nSee you there"},
             {"WFTextActionText": f"'{URL}', see you there"},
             {"WFData": f"{URL}\nSee you there".encode()},
+            {"WFTextActionText": f'{{"url":"{URL}"}}'},
         ],
     )
     def test_url_of_action(self, run_shortcuts, indicators_factory, parameters):
