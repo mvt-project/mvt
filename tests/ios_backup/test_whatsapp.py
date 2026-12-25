@@ -4,10 +4,12 @@
 #   https://license.mvt.re/1.1/
 
 import logging
+import shutil
+import sqlite3
 
 from mvt.common.indicators import Indicators
 from mvt.common.module import run_module
-from mvt.ios.modules.mixed.whatsapp import Whatsapp
+from mvt.ios.modules.mixed.whatsapp import WHATSAPP_BACKUP_IDS, Whatsapp
 
 from ..utils import get_ios_backup_folder
 
@@ -18,10 +20,7 @@ def test_extraction():
 
     messages = [r for r in m.results if "ZTEXT" in r]
     sessions = [r for r in m.results if r.get("record_type") == "chat_session"]
-    pairs = [
-        r for r in m.results
-        if r.get("record_type") == "lid_phone_number_pair"
-    ]
+    pairs = [r for r in m.results if r.get("record_type") == "lid_phone_number_pair"]
     assert len(messages) == 3
     assert len(sessions) == 2
     assert len(pairs) == 1
@@ -53,31 +52,48 @@ def test_extraction():
     # LID-phone number pair.
     assert len(m.timeline) == 9
     events = {
-        (entry["event"], entry["timestamp"]): entry["data"]
-        for entry in m.timeline
+        (entry["event"], entry["timestamp"]): entry["data"] for entry in m.timeline
     }
     # Alice's session is keyed by LID but labelled with the phone number
     # resolved through LID.sqlite.
     assert events[("chat_first_message", "2025-08-27 15:06:40.000000")] == (
-        "First stored message in WhatsApp chat with "
-        "'Alice Example' (+14155550100)"
+        "First stored message in WhatsApp chat with 'Alice Example' (+14155550100)"
     )
     assert events[("chat_last_message", "2025-08-28 18:53:20.000000")] == (
-        "Last message in WhatsApp chat with "
-        "'Alice Example' (+14155550100)"
+        "Last message in WhatsApp chat with 'Alice Example' (+14155550100)"
     )
     assert events[("lid_pair_recorded", "2025-08-25 07:33:20.000000")] == (
-        "WhatsApp associated LID 100000000000001 with "
-        "phone number 14155550100"
+        "WhatsApp associated LID 100000000000001 with phone number 14155550100"
     )
     assert events[("group_created", "2025-08-21 20:13:20.000000")] == (
-        "WhatsApp group chat 'Example Group' "
-        "(120000000000000001@g.us) was created"
+        "WhatsApp group chat 'Example Group' (120000000000000001@g.us) was created"
     )
     assert ("chat_first_message", "2025-08-29 22:40:00.000000") in events
     assert ("chat_last_message", "2025-08-31 02:26:40.000000") in events
 
     assert len(m.alertstore.alerts) == 0
+
+
+def test_exact_url_indicator(indicators_factory, tmp_path):
+    backup_id = WHATSAPP_BACKUP_IDS[0]
+    db_path = tmp_path / "ChatStorage.sqlite"
+    shutil.copy(f"{get_ios_backup_folder()}/{backup_id[:2]}/{backup_id}", db_path)
+    conn = sqlite3.connect(db_path)
+    conn.execute(
+        "UPDATE ZWAMESSAGE SET ZTEXT = 'See (https://evil.example.net/a).' "
+        "WHERE Z_PK = (SELECT MIN(Z_PK) FROM ZWAMESSAGE)"
+    )
+    conn.commit()
+    conn.close()
+    m = Whatsapp(file_path=str(db_path))
+    m.indicators = indicators_factory()
+    m.indicators.ioc_collections[0]["urls"].append("https://evil.example.net/a")
+
+    run_module(m)
+
+    # The backup also has a message that matches a domain indicator.
+    (alert,) = [a for a in m.alertstore.alerts if "suspicious URL" in a.message]
+    assert alert.event["links"] == ["https://evil.example.net/a"]
 
 
 def test_collect_url_results_includes_expansion():
