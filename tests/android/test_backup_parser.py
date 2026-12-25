@@ -6,6 +6,7 @@
 import hashlib
 import json
 import zlib
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -148,6 +149,30 @@ class TestBackupParsing:
         # A timestamp is not required to infer a direction from the mailbox.
         assert message["direction"] == "received"
         assert "date_sent" not in message
+
+    @pytest.mark.parametrize(
+        "entry",
+        [
+            {"body": "Message", "date": "1750266000000"},
+            {"mms_body": "Message", "date": "1750266000"},
+        ],
+        ids=["sms", "mms"],
+    )
+    def test_message_time_in_device_timezone(self, entry):
+        data = zlib.compress(json.dumps([entry]).encode())
+
+        (message,) = parse_sms_file(data, ZoneInfo("Europe/Paris"))
+
+        assert message["isodate"] == "2025-06-18 19:00:00.000000"
+        assert message["isodate_utc"] == "2025-06-18 17:00:00.000000"
+
+    def test_message_date_out_of_range(self):
+        data = zlib.compress(json.dumps([{"date": str(10**20)}]).encode())
+
+        (message,) = parse_sms_file(data, ZoneInfo("Europe/Paris"))
+
+        assert message["isodate"] == ""
+        assert message["isodate_utc"] == ""
 
     @pytest.mark.parametrize("date_sent", ["0", "1450893514000"])
     @pytest.mark.parametrize(

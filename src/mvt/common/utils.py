@@ -10,6 +10,7 @@ import json
 import logging
 import os
 import re
+import zoneinfo
 from dataclasses import asdict, is_dataclass
 from typing import Any, Iterator, Optional, Union
 
@@ -93,8 +94,34 @@ def convert_datetime_to_local_iso(
     :rtype: str
 
     """
+    try:
+        local_time = date_time.astimezone(timezone)
+    except OverflowError:
+        # Dates at the limits of what Python can represent have no local time.
+        return convert_datetime_to_iso(date_time)
     # Without tzinfo, convert_datetime_to_iso() does not convert back to UTC.
-    return convert_datetime_to_iso(date_time.astimezone(timezone).replace(tzinfo=None))
+    return convert_datetime_to_iso(local_time.replace(tzinfo=None))
+
+
+def get_zoneinfo_or_utc(name: Optional[str], log: logging.Logger) -> datetime.tzinfo:
+    """Loads a timezone by name, or UTC if the name is missing or unusable.
+
+    :param name: IANA timezone name, such as "Europe/Paris".
+    :type name: Optional[str]
+    :param log: Logger to warn about an unusable name.
+    :type log: logging.Logger
+    :returns: The timezone, or UTC.
+    :rtype: datetime.tzinfo
+
+    """
+    if not name:
+        return datetime.timezone.utc
+    try:
+        return zoneinfo.ZoneInfo(name)
+    except (OSError, ValueError, zoneinfo.ZoneInfoNotFoundError):
+        # Names of directories, such as "Europe", raise an OSError.
+        log.warning("Unknown device timezone %s, using UTC", name)
+        return datetime.timezone.utc
 
 
 def convert_unix_to_utc_datetime(

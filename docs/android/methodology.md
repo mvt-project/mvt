@@ -94,6 +94,12 @@ The built-in locations cover Chrome, Brave, Microsoft Edge, and Samsung
 Internet. Other Chromium-compatible databases can be supplied explicitly as a
 file without assigning an unverified browser identity.
 
+`check-androidqf` reads the device timezone from the acquisition and reports
+visits in the local time of the device. `check-fs` does not know the timezone:
+visits are in UTC, also in the "Device Local Timestamp" column of
+`timeline.csv`, unless you pass it with `--timezone`, for example
+`--timezone Europe/Paris`. In the JSON output, `isodate_utc` is always in UTC.
+
 ## Android Debug Bridge analysis removed
 
 The ability to analyze Android devices directly over ADB has been removed from MVT. Direct extraction of data from ADB was error-prone and frequently resulted in inconsistent data collection between ADB and AndroidQF acquisitions. Use AndroidQF for device acquisition and `mvt-android check-androidqf` for analysis.

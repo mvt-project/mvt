@@ -8,11 +8,11 @@ import fnmatch
 import logging
 import os
 import zipfile
-import zoneinfo
 from typing import List, Optional
 
 from mvt.common.module import MVTModule
 from mvt.common.module_types import ModuleResults
+from mvt.common.utils import get_zoneinfo_or_utc
 
 
 class AndroidQFModule(MVTModule):
@@ -83,7 +83,9 @@ class AndroidQFModule(MVTModule):
         from mvt.android.artifacts.getprop import GetProp
 
         properties_artifact = GetProp()
-        prop_data = self._get_file_content(get_prop_files[0]).decode("utf-8")
+        prop_data = self._get_file_content(get_prop_files[0]).decode(
+            "utf-8", errors="ignore"
+        )
         properties_artifact.parse(prop_data)
         timezone = properties_artifact.get_device_timezone()
         if timezone:
@@ -101,12 +103,7 @@ class AndroidQFModule(MVTModule):
         name = self._get_device_timezone()
         if not name:
             self.log.warning("Unable to determine device timezone, using UTC")
-            return datetime.timezone.utc
-        try:
-            return zoneinfo.ZoneInfo(name)
-        except (ValueError, zoneinfo.ZoneInfoNotFoundError):
-            self.log.warning("Unknown device timezone %s, using UTC", name)
-            return datetime.timezone.utc
+        return get_zoneinfo_or_utc(name, self.log)
 
     def _get_file_content(self, file_path):
         if self.archive:
