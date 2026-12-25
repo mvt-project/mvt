@@ -58,6 +58,7 @@ class TombstoneCrashResult(pydantic.BaseModel):
     revision: str
     arch: Optional[str] = None
     timestamp: str  # We store the timestamp as a string to avoid timezone issues
+    timestamp_utc: Optional[str] = None  # Only set when the offset is known
     process_uptime: Optional[int] = None
     command_line: Optional[List[str]] = None
     pid: int
@@ -146,8 +147,8 @@ class TombstoneCrashArtifact(AndroidArtifact):
         )
 
         # Add some extra metadata
-        tombstone_dict["timestamp"] = self._parse_timestamp_string(
-            tombstone_pb.timestamp, file_timestamp
+        tombstone_dict["timestamp"], tombstone_dict["timestamp_utc"] = (
+            self._parse_timestamp_string(tombstone_pb.timestamp, file_timestamp)
         )
         tombstone_dict["file_name"] = file_name
         tombstone_dict["file_timestamp"] = convert_datetime_to_iso(file_timestamp)
@@ -292,23 +293,34 @@ class TombstoneCrashArtifact(AndroidArtifact):
 
     def _load_timestamp_line(self, line: str, tombstone: dict) -> bool:
         timestamp = line.split(":", 1)[1].strip()
-        tombstone["timestamp"] = self._parse_timestamp_string(timestamp, None)
+        tombstone["timestamp"], tombstone["timestamp_utc"] = (
+            self._parse_timestamp_string(timestamp, None)
+        )
         return True
 
     @staticmethod
     def _parse_timestamp_string(
         timestamp: str, fallback_timestamp: Optional[datetime.datetime]
-    ) -> str:
-        """Parse timestamp string, using fallback if timestamp is empty."""
+    ) -> tuple[str, Optional[str]]:
+        """Parse timestamp string, using fallback if timestamp is empty.
+
+        Returns the wall clock time, as used in Android timelines, and the UTC
+        time if the offset is known.
+        """
         # Handle empty or whitespace-only timestamps
         if not timestamp or not timestamp.strip():
-            if fallback_timestamp:
-                return convert_datetime_to_iso(fallback_timestamp)
-            else:
+            if not fallback_timestamp:
                 raise ValueError("Empty timestamp with no fallback provided")
+            timestamp_parsed = fallback_timestamp
+        else:
+            timestamp_parsed = parser.parse(timestamp)
 
-        timestamp_parsed = parser.parse(timestamp)
-        return convert_datetime_to_iso(timestamp_parsed)
+        return (
+            convert_datetime_to_iso(timestamp_parsed.replace(tzinfo=None)),
+            convert_datetime_to_iso(timestamp_parsed)
+            if timestamp_parsed.tzinfo
+            else None,
+        )
 
     @staticmethod
     def _proccess_name_from_thread(tombstone_dict: dict) -> str:
