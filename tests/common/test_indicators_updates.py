@@ -1,5 +1,6 @@
 import json
 from datetime import datetime, timezone
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -134,7 +135,8 @@ def test_refresh_uses_filesystem_case_rules(
         },
     )
 
-    updater.update()
+    assert updater.update() is True
+    assert (updater.get_latest_update() > 0) == (other_status == 200)
 
     assert legacy.exists() == shared_file
     loaded = indicators.Indicators()
@@ -185,3 +187,84 @@ def test_should_check_across_daylight_saving_change(
     monkeypatch.setattr(updates_class, "get_latest_check", lambda self: latest_check)
 
     assert updates_class().should_check() == (False, 1)
+
+
+@pytest.mark.parametrize("index", [None, {}, {"indicators": None}, {"indicators": []}])
+def test_unavailable_or_empty_index_preserves_previous_update(
+    updater_and_cache, monkeypatch, index
+):
+    updater, cache = updater_and_cache
+    cached = cache / "tools.example_iocs.stix2"
+    cached.write_text(_bundle("cached.example"), encoding="utf-8")
+    Path(updater.latest_update_path).write_text("123", encoding="utf-8")
+    monkeypatch.setattr(updater, "get_remote_index", lambda: index)
+
+    assert updater.update() is False
+    assert updater.get_latest_update() == 123
+    assert updater.get_latest_check() > 0
+    assert cached.read_text(encoding="utf-8") == _bundle("cached.example")
+
+
+def test_update_reports_failure_when_every_download_fails(
+    updater_and_cache, monkeypatch
+):
+    updater, _ = updater_and_cache
+    url = "https://tools.example/iocs.stix2"
+    _mock_downloads(
+        monkeypatch, updater, {url: SimpleNamespace(status_code=503, text="")}
+    )
+
+    assert updater.update() is False
+    assert updater.get_latest_update() == 0
+
+
+def test_partial_download_failure_keeps_latest_update_timestamp(
+    updater_and_cache, monkeypatch
+):
+    updater, cache = updater_and_cache
+    ok_url = "https://tools.example/ok.stix2"
+    bad_url = "https://tools.example/bad.stix2"
+    cached_bad = cache / "tools.example_bad.stix2"
+    cached_bad.write_text(_bundle("cached.example"), encoding="utf-8")
+    Path(updater.latest_update_path).write_text("123", encoding="utf-8")
+    _mock_downloads(
+        monkeypatch,
+        updater,
+        {
+            ok_url: SimpleNamespace(status_code=200, text=_bundle("fresh.example")),
+            bad_url: SimpleNamespace(status_code=503, text=""),
+        },
+    )
+
+    assert updater.update() is True
+    assert (cache / "tools.example_ok.stix2").read_text(encoding="utf-8") == _bundle(
+        "fresh.example"
+    )
+    assert cached_bad.read_text(encoding="utf-8") == _bundle("cached.example")
+    assert updater.get_latest_update() == 123
+
+
+@pytest.mark.parametrize("platform", ["mvt", "android", "ios"])
+def test_download_iocs_exits_nonzero_for_empty_index(
+    updater_and_cache, monkeypatch, platform
+):
+    from click.testing import CliRunner
+
+    from mvt.android.cli import download_indicators
+    from mvt.cli import download_iocs
+    from mvt.ios.cli import download_iocs as ios_download_iocs
+
+    commands = {
+        "mvt": download_iocs,
+        "android": download_indicators,
+        "ios": ios_download_iocs,
+    }
+    monkeypatch.setattr(
+        updates.IndicatorsUpdates, "get_remote_index", lambda self: {"indicators": []}
+    )
+
+    result = CliRunner().invoke(commands[platform], [])
+
+    assert result.exit_code == 1
+    assert isinstance(result.exception, SystemExit)
+    assert updater_and_cache[0].get_latest_update() == 0
