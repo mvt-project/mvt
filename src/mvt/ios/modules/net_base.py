@@ -4,7 +4,6 @@
 #   https://license.mvt.re/1.1/
 
 import logging
-import operator
 import sqlite3
 from pathlib import Path
 from typing import Optional
@@ -101,12 +100,11 @@ class NetBase(IOSExtraction):
         for row in cur:
             # ZPROCESS records can be missing after the JOIN.
             # Handle NULL timestamps.
-            if row["ZFIRSTTIMESTAMP"] and row["ZTIMESTAMP"]:
+            first_isodate = isodate = None
+            if row["ZFIRSTTIMESTAMP"]:
                 first_isodate = convert_mactime_to_iso(row["ZFIRSTTIMESTAMP"])
+            if row["ZTIMESTAMP"]:
                 isodate = convert_mactime_to_iso(row["ZTIMESTAMP"])
-            else:
-                first_isodate = row["ZFIRSTTIMESTAMP"]
-                isodate = row["ZTIMESTAMP"]
 
             if row["ZL_TIMESTAMP"]:
                 live_timestamp = convert_mactime_to_iso(row["ZL_TIMESTAMP"])
@@ -159,9 +157,10 @@ class NetBase(IOSExtraction):
 
         # Only included first_usage and current_usage records when a
         # ZPROCESS entry exists.
+        proc_name = record["proc_name"] or ""
         if (
-            "MANIPULATED" not in record["proc_name"]
-            and "MISSING" not in record["proc_name"]
+            "MANIPULATED" not in proc_name
+            and "MISSING" not in proc_name
             and record["live_proc_id"] is not None
         ):
             records.extend(
@@ -253,7 +252,7 @@ class NetBase(IOSExtraction):
         """Check for missing or manipulate DB entries"""
         # Don't show duplicates for each missing process.
         missing_process_cache = set()
-        for result in sorted(self.results, key=operator.itemgetter("live_isodate")):
+        for result in sorted(self.results, key=lambda r: r["live_isodate"] or ""):
             if result["proc_id"]:
                 continue
 
@@ -320,7 +319,7 @@ class NetBase(IOSExtraction):
 
             self.results.append(result)
 
-        self.results = sorted(self.results, key=operator.itemgetter("first_isodate"))
+        self.results = sorted(self.results, key=lambda r: r["first_isodate"] or "")
 
     def check_indicators(self) -> None:
         # check_manipulated/find_deleted require "live_isodate" and
