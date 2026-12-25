@@ -48,3 +48,46 @@ class TestGetPropArtifact:
             {"name": "empty", "value": ""},
             {"name": "valid", "value": "value"},
         ]
+
+    def test_device_characteristics(self):
+        gp = GetProp()
+        gp.parse(
+            "[ro.build.characteristics]: [nosdcard,watch]\n"
+            "[ro.product.model]: [Pixel Watch 3]\n"
+        )
+
+        assert gp.get_property("ro.product.model") == "Pixel Watch 3"
+        assert gp.get_device_characteristics() == ["nosdcard", "watch"]
+        assert gp.is_watch() is True
+
+    def test_phone_is_not_watch(self):
+        gp = GetProp()
+        gp.parse("[ro.build.characteristics]: [default]\n")
+
+        assert gp.get_device_characteristics() == ["default"]
+        assert gp.is_watch() is False
+
+    def test_missing_characteristics(self):
+        gp = GetProp()
+        gp.parse("[ro.build.version.sdk]: [35]\n")
+
+        assert gp.get_property("ro.build.characteristics") is None
+        assert gp.get_device_characteristics() == []
+        assert gp.is_watch() is False
+
+    def test_multiline_value(self):
+        gp = GetProp()
+        gp.parse(
+            "[persist.sys.boot.reason.history]: ["
+            "reboot,ota,1697044974\n"
+            "reboot,watchdog,1696958574]\n"
+            "[ro.build.version.sdk]: [35]\n"
+        )
+
+        assert gp.results == [
+            {
+                "name": "persist.sys.boot.reason.history",
+                "value": "reboot,ota,1697044974\nreboot,watchdog,1696958574",
+            },
+            {"name": "ro.build.version.sdk", "value": "35"},
+        ]

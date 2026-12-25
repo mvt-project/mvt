@@ -11,10 +11,9 @@ import logging
 import os
 import re
 from dataclasses import asdict, is_dataclass
-from typing import Any, Iterator, Union
+from typing import Any, Iterator, Optional, Union
 
 from .log import MVTLogHandler
-from mvt.common.config import settings
 
 
 class CustomJSONEncoder(json.JSONEncoder):
@@ -42,25 +41,32 @@ class CustomJSONEncoder(json.JSONEncoder):
         return str(o)
 
 
-def convert_chrometime_to_datetime(timestamp: int) -> datetime.datetime:
+def convert_chrometime_to_datetime(
+    timestamp: int,
+) -> Optional[datetime.datetime]:
     """Converts Chrome timestamp to a datetime.
 
     :param timestamp: Chrome timestamp as int.
     :type timestamp: int
-    :returns: datetime.
+    :returns: datetime, or None if the timestamp is outside the range of
+        dates Python can represent.
 
     """
     epoch_start = datetime.datetime(1601, 1, 1)
-    delta = datetime.timedelta(microseconds=timestamp)
-    return epoch_start + delta
+    try:
+        delta = datetime.timedelta(microseconds=timestamp)
+        return epoch_start + delta
+    except OverflowError:
+        return None
 
 
-def convert_datetime_to_iso(date_time: datetime.datetime) -> str:
+def convert_datetime_to_iso(date_time: Optional[datetime.datetime]) -> str:
     """Converts datetime to ISO string.
 
-    :param date_time: datetime, naive or timezone aware
-    :type date_time: datetime.datetime
-    :returns: ISO datetime string in YYYY-mm-dd HH:MM:SS.ms format.
+    :param date_time: A naive or timezone-aware datetime, or None.
+    :type date_time: Optional[datetime.datetime]
+    :returns: ISO datetime string in YYYY-mm-dd HH:MM:SS.ms format, or an
+        empty string if date_time is None.
     :rtype: str
 
     """
@@ -256,16 +262,26 @@ def init_logging(verbose: bool = False):
 
 
 def set_verbose_logging(verbose: bool = False):
+    """Raise or lower the verbosity of MVT's console output.
+
+    Only MVT's own console handler is adjusted, wherever it sits in the list.
+    The file handler a command attaches to its output folder keeps recording
+    everything, so the command.log of a run does not depend on how the run was
+    invoked, and a handler attached to the "mvt" logger by anything else is
+    left alone.
+    """
     log = logging.getLogger("mvt")
-    handler = log.handlers[0]
-    if verbose:
-        handler.setLevel(logging.DEBUG)
-    else:
-        handler.setLevel(logging.INFO)
+    for handler in log.handlers:
+        if isinstance(handler, MVTLogHandler):
+            handler.setLevel(logging.DEBUG if verbose else logging.INFO)
 
 
 def exec_or_profile(module, globals, locals):
     """Hook for profiling MVT modules"""
+    # Imported here so that the CLI modules, which import this one at start-up,
+    # do not load the settings (and pydantic) before a command runs.
+    from .config import settings
+
     if settings.PROFILE:
         cProfile.runctx(module, globals, locals)
     else:
