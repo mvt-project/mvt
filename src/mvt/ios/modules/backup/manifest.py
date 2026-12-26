@@ -8,9 +8,11 @@ import io
 import logging
 import os
 import plistlib
+import posixpath
 import sqlite3
-from typing import Optional
+from typing import Any, Optional
 
+from mvt.common.indicators import IndicatorMatch
 from mvt.common.module import DatabaseNotFoundError, EncryptedBackupError
 from mvt.common.module_types import (
     ModuleAtomicResult,
@@ -21,6 +23,10 @@ from mvt.common.url import URL
 from mvt.common.utils import convert_datetime_to_iso, convert_unix_to_iso
 
 from ..base import IOSExtraction
+
+
+# On iOS these folders are links to the folders with the same name in /private.
+PRIVATE_FOLDERS = ("/etc", "/tmp", "/var")
 
 
 class Manifest(IOSExtraction):
@@ -52,7 +58,105 @@ class Manifest(IOSExtraction):
         :param key:
 
         """
-        return dictionary.get(key.encode("utf-8"), None) or dictionary.get(key, None)
+        value = dictionary.get(key.encode("utf-8"))
+        return dictionary.get(key) if value is None else value
+
+    @staticmethod
+    def _get_object(objects: list, reference: Any) -> Any:
+        """Resolve a reference to another object of a keyed archive.
+
+        :param objects: Content of the "$objects" key of the archive
+        :param reference: UID of an object, or the value itself
+        :returns: The object, or None for a reference to "$null"
+
+        """
+        if not isinstance(reference, plistlib.UID):
+            return reference
+        if reference.data == 0:
+            return None
+        return objects[reference.data]
+
+    def _parse_file_metadata(self, data: bytes, relative_path: str) -> dict:
+        """Parse the archived MBFile object of a manifest record.
+
+        A field which is missing or malformed does not affect the others.
+
+        :param data: Content of the "file" column
+        :param relative_path: Path of the file, for the log
+        :returns: Metadata to add to the record
+
+        """
+        archive = plistlib.load(io.BytesIO(data))
+        objects = self._get_key(archive, "$objects")
+        root = self._get_key(self._get_key(archive, "$top"), "root")
+        file_metadata = self._get_object(objects, root)
+
+        mode = self._get_key(file_metadata, "Mode")
+        metadata = {
+            "created": self._convert_timestamp(self._get_key(file_metadata, "Birth")),
+            "modified": self._convert_timestamp(
+                self._get_key(file_metadata, "LastModified")
+            ),
+            "status_changed": self._convert_timestamp(
+                self._get_key(file_metadata, "LastStatusChange")
+            ),
+            "mode": oct(mode) if isinstance(mode, int) else "",
+            "owner": self._get_key(file_metadata, "UserID"),
+            "group": self._get_key(file_metadata, "GroupID"),
+            "size": self._get_key(file_metadata, "Size"),
+            "protection_class": self._get_key(file_metadata, "ProtectionClass"),
+        }
+
+        # Only the presence of the key is stored, never the key itself.
+        key = self._get_key(file_metadata, "EncryptionKey")
+        metadata["has_encryption_key"] = key is not None and key != plistlib.UID(0)
+
+        try:
+            target = self._get_object(objects, self._get_key(file_metadata, "Target"))
+        except IndexError:
+            target = None
+            self.log.warning(
+                "Unable to read the target of the symbolic link %s", relative_path
+            )
+        if isinstance(target, str):
+            metadata["symlink_target"] = target
+
+        return metadata
+
+    def _check_symlink_target(self, record: dict) -> Optional[IndicatorMatch]:
+        """Check the target of a symbolic link against the file indicators.
+
+        :param record: Manifest record
+        :returns: Indicator details if matched, otherwise None
+
+        """
+        target = record.get("symlink_target")
+        if not target or not self.indicators:
+            return None
+
+        # A relative target starts at the folder of the link.
+        folder = posixpath.dirname("/" + record["relative_path"])
+        path = posixpath.normpath(posixpath.join(folder, target))
+
+        # Indicators can use either name of a folder in /private.
+        paths = [path]
+        if path.startswith(tuple(f"{name}/" for name in PRIVATE_FOLDERS)):
+            paths.append("/private" + path)
+        elif path.startswith(tuple(f"/private{name}/" for name in PRIVATE_FOLDERS)):
+            paths.append(path[len("/private") :])
+
+        for candidate in paths:
+            ioc_match = self.indicators.check_file_path(candidate)
+            if ioc_match:
+                return IndicatorMatch(
+                    ioc=ioc_match.ioc,
+                    message=(
+                        f'The symbolic link "{record["relative_path"]}" points to '
+                        f'"{target}": {ioc_match.message}'
+                    ),
+                )
+
+        return None
 
     @staticmethod
     def _convert_timestamp(timestamp_or_unix_time_int):
@@ -71,11 +175,19 @@ class Manifest(IOSExtraction):
         if "modified" not in record or "status_changed" not in record:
             return records
 
+        data = record["relative_path"]
+        if record.get("symlink_target"):
+            data += f" -> {record['symlink_target']}"
+        data += f" - {record['domain']}"
+
         for timestamp in {
             record["created"],
             record["modified"],
             record["status_changed"],
         }:
+            if not timestamp:
+                continue
+
             macb = ""
             macb += "M" if timestamp == record["modified"] else "-"
             macb += "-"
@@ -87,7 +199,7 @@ class Manifest(IOSExtraction):
                     "timestamp": timestamp,
                     "module": self.__class__.__name__,
                     "event": macb,
-                    "data": f"{record['relative_path']} - {record['domain']}",
+                    "data": data,
                 }
             )
 
@@ -101,13 +213,21 @@ class Manifest(IOSExtraction):
             if not self.indicators:
                 continue
 
-            ioc_match = self.indicators.check_file_path("/" + result["relative_path"])
-            if ioc_match:
+            # Raise one alert for a link, even if its path and its target match.
+            matches = [
+                ioc_match
+                for ioc_match in (
+                    self.indicators.check_file_path("/" + result["relative_path"]),
+                    self._check_symlink_target(result),
+                )
+                if ioc_match
+            ]
+            if matches:
                 self.alertstore.high(
-                    ioc_match.message,
+                    ". ".join(ioc_match.message for ioc_match in matches),
                     result.get("modified") or "",
                     result,
-                    matched_indicator=ioc_match.ioc,
+                    matched_indicator=matches[0].ioc,
                 )
                 continue
 
@@ -187,26 +307,10 @@ class Manifest(IOSExtraction):
 
             if file_data["file"]:
                 try:
-                    file_plist = plistlib.load(io.BytesIO(file_data["file"]))
-                    file_metadata = self._get_key(file_plist, "$objects")[1]
-
-                    birth = self._get_key(file_metadata, "Birth")
-                    last_modified = self._get_key(file_metadata, "LastModified")
-                    last_status_change = self._get_key(
-                        file_metadata, "LastStatusChange"
-                    )
-
                     cleaned_metadata.update(
-                        {
-                            "created": self._convert_timestamp(birth),
-                            "modified": self._convert_timestamp(last_modified),
-                            "status_changed": self._convert_timestamp(
-                                last_status_change
-                            ),
-                            "mode": oct(self._get_key(file_metadata, "Mode")),
-                            "owner": self._get_key(file_metadata, "UserID"),
-                            "size": self._get_key(file_metadata, "Size"),
-                        }
+                        self._parse_file_metadata(
+                            file_data["file"], file_data["relativePath"]
+                        )
                     )
                 except Exception:
                     self.log.exception(
