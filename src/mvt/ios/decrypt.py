@@ -4,6 +4,7 @@
 #   https://license.mvt.re/1.1/
 
 import glob
+import json
 import logging
 import os
 import os.path
@@ -17,6 +18,7 @@ from concurrent.futures import (
     ThreadPoolExecutor,
     wait,
 )
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
 
@@ -31,6 +33,39 @@ from iphone_backup_decrypt.utils import BackupKeyBag, FilePlist
 from .decrypt_config import DEFAULT_DECRYPT_WORKERS, MAX_DECRYPT_WORKERS
 
 log = logging.getLogger(__name__)
+
+REPORT_FILE_NAME = "decryption_report.json"
+
+
+@dataclass
+class DecryptionReport:
+    """Result of the decryption for each regular file of the manifest.
+
+    Each file is in only one category. Files which are not in the decrypted
+    backup are listed with the reason.
+    """
+
+    decrypted: int = 0
+    copied: int = 0
+    missing: list[dict] = field(default_factory=list)
+    unsafe: list[dict] = field(default_factory=list)
+    failed: list[dict] = field(default_factory=list)
+
+    def as_dict(self) -> dict:
+        counts = {
+            "decrypted": self.decrypted,
+            "copied": self.copied,
+            "missing": len(self.missing),
+            "unsafe": len(self.unsafe),
+            "failed": len(self.failed),
+        }
+        return {
+            "total": sum(counts.values()),
+            "counts": counts,
+            "missing": self.missing,
+            "unsafe": self.unsafe,
+            "failed": self.failed,
+        }
 
 
 class MVTEncryptedBackup(EncryptedBackup):
@@ -66,15 +101,20 @@ class MVTEncryptedBackup(EncryptedBackup):
             raise ValueError("No derived key available")
         return self.keybag.passphrase_key.hex()
 
-    def extract_file_by_id(self, *, file_id, file_bplist, output_filename):
-        """Extract one manifest entry without loading the whole file into memory."""
+    def extract_file_by_id(self, *, file_id, file_bplist, output_filename) -> bool:
+        """Extract one manifest entry without loading the whole file into memory.
+
+        :returns: True if the file was decrypted, False if it was not encrypted
+                  and was only copied
+
+        """
         self._read_and_unlock_keybag()
         file_plist = FilePlist(file_bplist)
 
         if file_plist.encryption_key is None:
             source_filename = os.path.join(self._backup_directory, file_id[:2], file_id)
             shutil.copy2(source_filename, output_filename)
-            return
+            return False
 
         inner_key = self.keybag.unwrap_key_for_class(
             protection_class=file_plist.protection_class,
@@ -86,6 +126,7 @@ class MVTEncryptedBackup(EncryptedBackup):
             file_plist=file_plist,
             output_filepath=output_filename,
         )
+        return True
 
 
 class DecryptBackup:
@@ -112,6 +153,7 @@ class DecryptBackup:
         self.max_workers = max_workers
         self._backup: Optional[MVTEncryptedBackup] = None
         self._decryption_key: Optional[str] = None
+        self.report = DecryptionReport()
 
     def can_process(self) -> bool:
         return self._backup is not None
@@ -124,24 +166,66 @@ class DecryptBackup:
         output_path: Path,
         relative_path: str,
         domain: str,
-    ) -> None:
+    ) -> bool:
         assert self._backup is not None
-        self._backup.extract_file_by_id(
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        decrypted = self._backup.extract_file_by_id(
             file_id=file_id,
             file_bplist=file_bplist,
             output_filename=str(output_path),
         )
         log.info(
-            "Decrypted file %s [%s] to %s/%s",
+            "%s file %s [%s] to %s/%s",
+            "Decrypted" if decrypted else "Copied unencrypted",
             relative_path,
             domain,
             output_path.parent,
             file_id,
         )
+        return decrypted
 
-    @staticmethod
+    def _add_result(self, record: dict, future: Future[bool]) -> None:
+        """Add the result of a file to the report."""
+        try:
+            decrypted = future.result()
+        except Exception as exc:
+            log.error("Failed to decrypt file %s: %s", record["relative_path"], exc)
+            self.report.failed.append(
+                {**record, "reason": f"{type(exc).__name__}: {exc}"}
+            )
+            return
+
+        if decrypted:
+            self.report.decrypted += 1
+        else:
+            self.report.copied += 1
+
+    def _write_report(self) -> None:
+        """Log a summary and write the full report to the destination folder."""
+        assert self.dest_path is not None
+        report = self.report.as_dict()
+        counts = report["counts"]
+        incomplete = counts["missing"] or counts["unsafe"] or counts["failed"]
+        log.log(
+            logging.WARNING if incomplete else logging.INFO,
+            "Processed %d files of the manifest: %d decrypted, %d copied without "
+            "decryption, %d missing from the backup, %d skipped as unsafe, "
+            "%d failed",
+            report["total"],
+            counts["decrypted"],
+            counts["copied"],
+            counts["missing"],
+            counts["unsafe"],
+            counts["failed"],
+        )
+
+        report_path = os.path.join(self.dest_path, REPORT_FILE_NAME)
+        with open(report_path, "w", encoding="utf-8") as handle:
+            json.dump(report, handle, indent=4)
+        log.info("Wrote the decryption report to %s", report_path)
+
     def _wait_for_files(
-        pending: dict[Future[None], str], *, all_files: bool = False
+        self, pending: dict[Future[bool], dict], *, all_files: bool = False
     ) -> None:
         if not pending:
             return
@@ -151,11 +235,7 @@ class DecryptBackup:
             return_when=ALL_COMPLETED if all_files else FIRST_COMPLETED,
         )
         for future in done:
-            relative_path = pending.pop(future)
-            try:
-                future.result()
-            except Exception as exc:
-                log.error("Failed to decrypt file %s: %s", relative_path, exc)
+            self._add_result(pending.pop(future), future)
 
     @staticmethod
     def is_encrypted(backup_path: str) -> bool:
@@ -190,23 +270,33 @@ class DecryptBackup:
         # Extract a decrypted Manifest.db to the destination folder.
         self._backup.save_manifest_file(output_filename=manifest_path)
 
+        self.report = DecryptionReport()
+
         # Iterate over all files in the backup and decrypt them,
         # preserving the XX/file_id directory structure that downstream
         # modules expect.
         backup_root = Path(self.backup_path).resolve()
         dest_root = Path(self.dest_path).resolve()
-        pending: dict[Future[None], str] = {}
+        pending: dict[Future[bool], dict] = {}
         with ThreadPoolExecutor(max_workers=self.max_workers) as executor:
             with self._backup.manifest_db_cursor() as cur:
                 cur.execute(
                     "SELECT fileID, domain, relativePath, file FROM Files WHERE flags=1"
                 )
                 for file_id, domain, relative_path, file_bplist in cur:
+                    record = {
+                        "file_id": file_id,
+                        "domain": domain,
+                        "relative_path": relative_path,
+                    }
                     # This may be a partial backup. Skip files from the manifest
                     # which do not exist locally.
                     source_file_path = backup_root / file_id[:2] / file_id
                     if not source_file_path.resolve().is_relative_to(backup_root):
                         log.warning("Skipping unsafe file_id: %r", file_id)
+                        self.report.unsafe.append(
+                            {**record, "reason": "Source is outside the backup folder"}
+                        )
                         continue
                     if not os.path.exists(source_file_path):
                         log.debug(
@@ -214,31 +304,23 @@ class DecryptBackup:
                             "backup directory.",
                             source_file_path,
                         )
+                        self.report.missing.append(
+                            {**record, "reason": "File not found in the backup folder"}
+                        )
                         continue
 
                     output_path = dest_root / file_id[:2] / file_id
                     if not output_path.resolve().is_relative_to(dest_root):
                         log.warning("Skipping unsafe file_id: %r", file_id)
-                        continue
-                    output_path.parent.mkdir(parents=True, exist_ok=True)
-
-                    if self.max_workers == 1:
-                        try:
-                            self._process_file(
-                                file_id=file_id,
-                                file_bplist=file_bplist,
-                                output_path=output_path,
-                                relative_path=relative_path,
-                                domain=domain,
-                            )
-                        except Exception as exc:
-                            log.error(
-                                "Failed to decrypt file %s: %s",
-                                relative_path,
-                                exc,
-                            )
+                        self.report.unsafe.append(
+                            {
+                                **record,
+                                "reason": "Output is outside the destination folder",
+                            }
+                        )
                         continue
 
+                    # With one worker, this waits for each file.
                     future = executor.submit(
                         self._process_file,
                         file_id=file_id,
@@ -247,7 +329,7 @@ class DecryptBackup:
                         relative_path=relative_path,
                         domain=domain,
                     )
-                    pending[future] = relative_path
+                    pending[future] = record
                     if len(pending) >= self.max_workers:
                         self._wait_for_files(pending)
 
@@ -258,6 +340,8 @@ class DecryptBackup:
             if file_name.endswith(".plist"):
                 log.info("Copied plist file %s to %s", file_name, self.dest_path)
                 shutil.copy(os.path.join(self.backup_path, file_name), self.dest_path)
+
+        self._write_report()
 
     def decrypt_with_password(self, password: str) -> None:
         """Decrypts an encrypted iOS backup.
