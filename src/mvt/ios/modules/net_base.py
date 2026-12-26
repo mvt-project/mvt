@@ -18,6 +18,11 @@ from mvt.common.module_types import (
 )
 
 
+def _time_or_unknown(timestamp: Optional[str]) -> str:
+    """Return the timestamp for a message, or "unknown time" if there is none."""
+    return timestamp or "unknown time"
+
+
 class NetBase(IOSExtraction):
     """This class provides a base for DataUsage and NetUsage extraction
     modules."""
@@ -108,6 +113,9 @@ class NetBase(IOSExtraction):
             isodate = (
                 convert_mactime_to_iso(row["ZTIMESTAMP"]) if row["ZTIMESTAMP"] else None
             )
+            # Keep a time for a process that has only one of its timestamps.
+            first_isodate = first_isodate or isodate
+            isodate = isodate or first_isodate
 
             if row["ZL_TIMESTAMP"]:
                 live_timestamp = convert_mactime_to_iso(row["ZL_TIMESTAMP"])
@@ -234,7 +242,7 @@ class NetBase(IOSExtraction):
                     if not proc["proc_name"]:
                         msg = (
                             "Found process entry with empty 'proc_name': "
-                            f"{proc['live_proc_id']} at {proc['live_isodate']}"
+                            f"{proc['live_proc_id']} at {_time_or_unknown(proc['live_isodate'])}"
                         )
                     elif len(proc["proc_name"]) == 16:
                         msg += (
@@ -264,7 +272,7 @@ class NetBase(IOSExtraction):
             if result["live_proc_id"] not in missing_process_cache:
                 missing_process_cache.add(result["live_proc_id"])
                 self.alertstore.high(
-                    f"Found manipulated process entry {result['live_proc_id']}. Entry on {result['live_isodate']}",
+                    f"Found manipulated process entry {result['live_proc_id']}. Entry on {_time_or_unknown(result['live_isodate'])}",
                     result["live_isodate"],
                     result,
                 )
@@ -295,7 +303,7 @@ class NetBase(IOSExtraction):
             if proc_id not in all_proc_id:
                 previous_proc = results_by_proc[last_proc_id]
                 self.alertstore.low(
-                    f'Missing process {proc_id}. Previous process at "{previous_proc["first_isodate"]}" ({previous_proc["proc_name"]})',
+                    f'Missing process {proc_id}. Previous process at "{_time_or_unknown(previous_proc["first_isodate"])}" ({previous_proc["proc_name"]})',
                     previous_proc["first_isodate"],
                     previous_proc,
                 )
