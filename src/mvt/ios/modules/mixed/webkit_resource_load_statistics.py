@@ -81,36 +81,33 @@ class WebkitResourceLoadStatistics(IOSExtraction):
             db_path,
         )
 
-        conn = self._open_sqlite_db(db_path)
-        cur = conn.cursor()
+        previous_count = len(self.results)
+        conn: Optional[sqlite3.Connection] = None
 
         try:
-            try:
-                cur.execute("PRAGMA table_info(ObservedDomains);")
-                available_columns = {row[1] for row in cur}
-                required_columns = [
-                    "domainID",
-                    "registrableDomain",
-                    "lastSeen",
-                    "hadUserInteraction",
-                ]
-                if not set(required_columns).issubset(available_columns):
-                    return
-
-                optional_columns = [
-                    column
-                    for column in [
-                        "mostRecentUserInteractionTime",
-                        "mostRecentWebPushInteractionTime",
-                    ]
-                    if column in available_columns
-                ]
-                selected_columns = required_columns + optional_columns
-                cur.execute(
-                    f"SELECT {', '.join(selected_columns)} FROM ObservedDomains;"
-                )
-            except sqlite3.OperationalError:
+            conn = self._open_sqlite_db(db_path)
+            cur = conn.cursor()
+            cur.execute("PRAGMA table_info(ObservedDomains);")
+            available_columns = {row[1] for row in cur}
+            required_columns = [
+                "domainID",
+                "registrableDomain",
+                "lastSeen",
+                "hadUserInteraction",
+            ]
+            if not set(required_columns).issubset(available_columns):
                 return
+
+            optional_columns = [
+                column
+                for column in [
+                    "mostRecentUserInteractionTime",
+                    "mostRecentWebPushInteractionTime",
+                ]
+                if column in available_columns
+            ]
+            selected_columns = required_columns + optional_columns
+            cur.execute(f"SELECT {', '.join(selected_columns)} FROM ObservedDomains;")
 
             for row in cur:
                 result = {
@@ -136,20 +133,25 @@ class WebkitResourceLoadStatistics(IOSExtraction):
                     if timestamp is not None and timestamp >= 0:
                         result[f"{field}_isodate"] = convert_unix_to_iso(timestamp)
                 self.results.append(result)
-        except sqlite3.DatabaseError as exc:
+        except (sqlite3.DatabaseError, OSError) as exc:
             # A damaged database must not hide those of the other apps.
             self.log.warning(
-                "Unable to read all records of WebKit observations.db at path %s: %s",
+                "Unable to read all records of WebKit observations.db at path %s "
+                "(%d records extracted): %s",
                 db_path,
+                len(self.results) - previous_count,
                 exc,
             )
+            return
         finally:
-            cur.close()
-            conn.close()
+            if conn:
+                conn.close()
 
-        if len(self.results) > 0:
+        if len(self.results) > previous_count:
             self.log.info(
-                "Extracted a total of %d records from %s", len(self.results), db_path
+                "Extracted %d records from %s",
+                len(self.results) - previous_count,
+                db_path,
             )
 
     def run(self) -> None:

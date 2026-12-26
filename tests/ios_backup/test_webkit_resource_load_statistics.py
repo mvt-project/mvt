@@ -17,6 +17,71 @@ from mvt.ios.modules.mixed.webkit_resource_load_statistics import (
 from ..utils import get_ios_backup_folder
 
 
+# Enough rows for a table of many pages.
+ROWS = 1000
+
+
+def _create_app_databases(root, source):
+    """Create a backup or a filesystem dump with the databases of three apps."""
+    paths = {}
+    if source == "backup":
+        manifest = sqlite3.connect(root / "Manifest.db")
+        manifest.execute("CREATE TABLE Files (fileID, domain, relativePath);")
+    for file_id, app in (("aa01", "first"), ("bb02", "damaged"), ("cc03", "last")):
+        if source == "backup":
+            path = root / file_id[:2] / file_id
+            manifest.execute(
+                "INSERT INTO Files VALUES (?, ?, ?);",
+                (
+                    file_id,
+                    f"AppDomain-{app}",
+                    WEBKIT_RESOURCELOADSTATICS_BACKUP_RELPATH,
+                ),
+            )
+        else:
+            path = (
+                root
+                / "private/var/mobile/Containers/Data/Application"
+                / file_id
+                / WEBKIT_RESOURCELOADSTATICS_BACKUP_RELPATH
+            )
+        path.parent.mkdir(parents=True)
+        conn = sqlite3.connect(path)
+        conn.execute(
+            "CREATE TABLE ObservedDomains ("
+            "domainID INTEGER PRIMARY KEY, registrableDomain TEXT, "
+            "lastSeen REAL, hadUserInteraction INTEGER);"
+        )
+        conn.executemany(
+            "INSERT INTO ObservedDomains VALUES (?, ?, 1634560250.0, 1);",
+            [(row, f"{app}.example") for row in range(ROWS)],
+        )
+        conn.commit()
+        conn.close()
+        paths[app] = path
+    if source == "backup":
+        manifest.commit()
+        manifest.close()
+    return paths
+
+
+def _damage_database(path, damage):
+    data = bytearray(path.read_bytes())
+    if damage == "cannot_open":
+        path.unlink()
+        path.mkdir()
+        return
+    if damage == "not_a_database":
+        data = b"x" * 4096
+    elif damage == "unsupported_format":
+        # The schema format number in the header.
+        data[44:48] = b"\xff" * 4
+    elif damage == "damaged_last_page":
+        page_size = int.from_bytes(data[16:18], "big")
+        data[-page_size:] = b"x" * page_size
+    path.write_bytes(data)
+
+
 class TestWebkitResourceLoadStatisticsModule:
     def test_webkit(self):
         m = WebkitResourceLoadStatistics(target_path=get_ios_backup_folder())
@@ -73,52 +138,36 @@ class TestWebkitResourceLoadStatisticsModule:
         assert result["most_recent_web_push_interaction_time"] == -1.0
         assert "most_recent_web_push_interaction_time_isodate" not in result
 
-    @pytest.mark.parametrize("damage", ["not_a_database", "damaged_page"])
-    def test_damaged_database_does_not_hide_other_apps(self, tmp_path, caplog, damage):
-        apps = {
-            "AppDomain-first": "aa01",
-            "AppDomain-damaged": "bb02",
-            "AppDomain-last": "cc03",
-        }
-        manifest = sqlite3.connect(tmp_path / "Manifest.db")
-        manifest.execute("CREATE TABLE Files (fileID, domain, relativePath);")
-        for domain, file_id in apps.items():
-            manifest.execute(
-                "INSERT INTO Files VALUES (?, ?, ?);",
-                (file_id, domain, WEBKIT_RESOURCELOADSTATICS_BACKUP_RELPATH),
-            )
-            path = tmp_path / file_id[:2] / file_id
-            path.parent.mkdir()
-            conn = sqlite3.connect(path)
-            conn.execute(
-                "CREATE TABLE ObservedDomains ("
-                "domainID INTEGER PRIMARY KEY, registrableDomain TEXT, "
-                "lastSeen REAL, hadUserInteraction INTEGER);"
-            )
-            conn.execute(
-                "INSERT INTO ObservedDomains VALUES (1, ?, 1634560250.0, 1);",
-                (f"{domain}.example",),
-            )
-            conn.commit()
-            page_size = conn.execute("PRAGMA page_size;").fetchone()[0]
-            conn.close()
-            if domain == "AppDomain-damaged":
-                if damage == "not_a_database":
-                    path.write_bytes(b"x" * 4096)
-                else:
-                    # Keep the schema, but damage the page of the table.
-                    path.write_bytes(path.read_bytes()[:page_size] + b"x" * page_size)
-        manifest.commit()
-        manifest.close()
+    @pytest.mark.parametrize("source", ["backup", "fs_dump"])
+    @pytest.mark.parametrize(
+        "damage, kept",
+        [
+            ("cannot_open", 0),
+            ("not_a_database", 0),
+            ("unsupported_format", 0),
+            ("damaged_last_page", 1),
+        ],
+    )
+    def test_damaged_database_does_not_hide_other_apps(
+        self, tmp_path, caplog, source, damage, kept
+    ):
+        paths = _create_app_databases(tmp_path, source)
+        _damage_database(paths["damaged"], damage)
 
         m = WebkitResourceLoadStatistics(target_path=str(tmp_path))
-        m.is_backup = True
-        with caplog.at_level(logging.WARNING):
+        m.is_backup = source == "backup"
+        m.is_fs_dump = source == "fs_dump"
+        with caplog.at_level(logging.INFO):
             run_module(m)
 
-        assert [result["domain"] for result in m.results] == [
-            "AppDomain-first",
-            "AppDomain-last",
-        ]
-        assert "Unable to read all records" in caplog.text
-        assert "bb02" in caplog.text
+        found = [result["registrable_domain"] for result in m.results]
+        assert found.count("first.example") == ROWS
+        assert found.count("last.example") == ROWS
+        damaged_count = found.count("damaged.example")
+        assert (0 < damaged_count < ROWS) if kept else damaged_count == 0
+
+        warnings = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+        assert len(warnings) == 1
+        assert paths["damaged"].as_posix() in warnings[0].replace("\\", "/")
+        assert f"({damaged_count} records extracted)" in warnings[0]
+        assert caplog.text.count(f"Extracted {ROWS} records from") == 2
