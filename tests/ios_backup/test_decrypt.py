@@ -5,14 +5,18 @@
 
 import hashlib
 import logging
+import os
 import plistlib
 import sqlite3
+import stat
 import threading
 from pathlib import Path
 
 import pytest
+from click.testing import CliRunner
 from Crypto.Cipher import AES
 
+from mvt.ios.cli import extract_key
 from mvt.ios.decrypt import DecryptBackup, MVTEncryptedBackup
 
 
@@ -27,6 +31,48 @@ def _encrypted_file(backup_path, file_id, key, plaintext):
 
 def _keybag_tlv(tag, value):
     return tag + len(value).to_bytes(4, "big") + value
+
+
+def _write_unlockable_backup(backup_path):
+    password = b"backup password"
+    salt = b"salt" * 4
+    dpsl = b"dpsl" * 4
+    round1 = hashlib.pbkdf2_hmac("sha256", password, dpsl, 1, 32)
+    derived_key = hashlib.pbkdf2_hmac("sha1", round1, salt, 1, 32)
+    wrapped_class_key = AES.new(derived_key, AES.MODE_KW).seal(b"k" * 32)
+    keybag_data = b"".join(
+        [
+            _keybag_tlv(b"TYPE", (1).to_bytes(4, "big")),
+            _keybag_tlv(b"DPSL", dpsl),
+            _keybag_tlv(b"DPIC", (1).to_bytes(4, "big")),
+            _keybag_tlv(b"SALT", salt),
+            _keybag_tlv(b"ITER", (1).to_bytes(4, "big")),
+            _keybag_tlv(b"UUID", b"g" * 16),
+            _keybag_tlv(b"WRAP", (2).to_bytes(4, "big")),
+            _keybag_tlv(b"UUID", b"c" * 16),
+            _keybag_tlv(b"CLAS", (1).to_bytes(4, "big")),
+            _keybag_tlv(b"WRAP", (2).to_bytes(4, "big")),
+            _keybag_tlv(b"WPKY", wrapped_class_key),
+        ]
+    )
+    manifest_key = b"m" * 32
+    manifest = {
+        "BackupKeyBag": keybag_data,
+        "ManifestKey": (1).to_bytes(4, "little")
+        + AES.new(b"k" * 32, AES.MODE_KW).seal(manifest_key),
+        "IsEncrypted": True,
+    }
+    (backup_path / "Manifest.plist").write_bytes(plistlib.dumps(manifest))
+    db = backup_path / "Manifest.db"
+    conn = sqlite3.connect(db)
+    conn.executescript(
+        "CREATE TABLE Files(fileID, domain, relativePath, file, flags);"
+        "INSERT INTO Files VALUES ('ab', 'test', 'dir', x'01', 2);"
+    )
+    conn.close()
+    cipher = AES.new(manifest_key, AES.MODE_CBC, iv=bytes(16))
+    db.write_bytes(cipher.encrypt(db.read_bytes() + bytes([16]) * 16))
+    return password.decode(), derived_key.hex()
 
 
 @pytest.mark.parametrize("encrypted_flag", [True, False, None])
@@ -309,3 +355,85 @@ def test_process_backup_logs_worker_errors(mocker, tmp_path, caplog):
         decryptor.process_backup()
 
     assert "Failed to decrypt file failing-file: broken file" in caplog.text
+
+
+@pytest.mark.parametrize("newline", [b"\n", b"\r\n"])
+def test_key_file_accepts_a_trailing_newline(tmp_path, newline):
+    _, derived_key = _write_unlockable_backup(tmp_path)
+    key_file = tmp_path / "key.txt"
+    key_file.write_bytes(derived_key.encode("ascii") + newline)
+
+    decryptor = DecryptBackup(str(tmp_path))
+    decryptor.decrypt_with_key_file(str(key_file))
+
+    assert decryptor.can_process()
+    assert decryptor._backup.get_decryption_key() == derived_key
+
+
+def test_write_key_uses_owner_only_permissions(tmp_path):
+    _, derived_key = _write_unlockable_backup(tmp_path)
+    decryptor = DecryptBackup(str(tmp_path))
+    decryptor.decrypt_with_password("backup password")
+    decryptor.get_key(log_key=False)
+
+    key_file = tmp_path / "saved.key"
+    key_file.write_text("placeholder")
+    key_file.chmod(0o644)
+
+    assert decryptor.write_key(str(key_file))
+    assert key_file.read_text() == derived_key
+    if os.name == "posix":
+        assert stat.S_IMODE(key_file.stat().st_mode) == 0o600
+
+
+def test_extract_key_to_file_does_not_log_the_key(tmp_path, caplog):
+    password, derived_key = _write_unlockable_backup(tmp_path)
+    key_file = tmp_path / "saved.key"
+
+    with caplog.at_level(logging.INFO, logger="mvt.ios.decrypt"):
+        printed = CliRunner().invoke(
+            extract_key,
+            ["-p", password, str(tmp_path)],
+        )
+        saved = CliRunner().invoke(
+            extract_key,
+            ["-p", password, "-k", str(key_file), str(tmp_path)],
+        )
+
+    assert printed.exit_code == 0
+    assert derived_key in caplog.text
+    assert saved.exit_code == 0
+    assert key_file.read_text() == derived_key
+    assert caplog.text.count(derived_key) == 1
+    assert derived_key not in saved.output
+
+
+def test_extract_key_exits_nonzero_when_unlock_fails(tmp_path):
+    _write_unlockable_backup(tmp_path)
+
+    result = CliRunner().invoke(
+        extract_key,
+        ["-p", "wrong password", str(tmp_path)],
+    )
+
+    assert result.exit_code == 1
+
+
+@pytest.mark.skipif(os.name != "posix", reason="directory mode bits are POSIX")
+def test_extract_key_exits_nonzero_when_key_file_cannot_be_written(tmp_path):
+    password, derived_key = _write_unlockable_backup(tmp_path)
+    key_dir = tmp_path / "readonly"
+    key_dir.mkdir()
+    key_file = key_dir / "saved.key"
+    key_dir.chmod(0o555)
+
+    try:
+        result = CliRunner().invoke(
+            extract_key,
+            ["-p", password, "-k", str(key_file), str(tmp_path)],
+        )
+    finally:
+        key_dir.chmod(0o755)
+
+    assert result.exit_code == 1
+    assert derived_key not in result.output
