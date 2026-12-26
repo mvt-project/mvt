@@ -318,6 +318,36 @@ class TestCheckAndroidqfCommand:
         del os.environ["MVT_ANDROID_BACKUP_PASSWORD"]
         settings.__init__()  # Reset settings
 
+    @pytest.mark.parametrize("use_zip", [False, True], ids=["folder", "zip"])
+    @pytest.mark.parametrize("empty", [True, False], ids=["empty", "truncated"])
+    def test_invalid_bugreport_keeps_other_results(
+        self, tmp_path, caplog, use_zip, empty
+    ):
+        path = tmp_path / "androidqf"
+        (path / "logs").mkdir(parents=True)
+        (path / "logs" / "example.txt").touch()
+        report = path / "bugreport.zip"
+        with zipfile.ZipFile(report, "w") as archive:
+            archive.writestr("dumpstate.txt", "example")
+        data = report.read_bytes()
+        report.write_bytes(b"" if empty else data[: len(data) // 2])
+        if use_zip:
+            path = shutil.make_archive(str(path), "zip", path)
+
+        output = tmp_path / "results"
+        result = CliRunner().invoke(
+            check_androidqf, ["--output", str(output), str(path)]
+        )
+
+        assert result.exit_code == 0, result.output
+        warning = "Skipping bugreport modules: invalid bugreport.zip"
+        assert any(
+            level == logging.WARNING and warning in message
+            for _, level, message in caplog.record_tuples
+        )
+        assert "example.txt" in (output / "timeline.csv").read_text()
+        assert (output / "info.json").is_file()
+
     def test_check_malformed_backup_skips_backup_modules(self, tmp_path, caplog):
         path = tmp_path / "androidqf"
         shutil.copytree(os.path.join(get_artifact_folder(), "androidqf"), path)
