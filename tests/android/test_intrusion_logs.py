@@ -57,7 +57,7 @@ def _dns_log(hostname):
     return json.dumps({"dns_event": {"event_time": 1, "hostname": hostname}})
 
 
-@pytest.mark.parametrize("damaged", ["nested_zip", "log_file"])
+@pytest.mark.parametrize("damaged", ["nested_zip", "log_file", "encrypted"])
 def test_damaged_zip_entry_does_not_hide_later_logs(tmp_path, caplog, damaged):
     inner = io.BytesIO()
     with zipfile.ZipFile(inner, "w") as archive:
@@ -66,6 +66,7 @@ def test_damaged_zip_entry_does_not_hide_later_logs(tmp_path, caplog, damaged):
     name, content = {
         "nested_zip": ("damaged.zip", inner.getvalue()[:40]),
         "log_file": ("damaged.txt", _dns_log("damaged.example").encode()),
+        "encrypted": ("damaged.txt", _dns_log("damaged.example").encode()),
     }[damaged]
     target = tmp_path / "logs.zip"
     with zipfile.ZipFile(target, "w") as archive:
@@ -77,6 +78,12 @@ def test_damaged_zip_entry_does_not_hide_later_logs(tmp_path, caplog, damaged):
         target.write_bytes(
             target.read_bytes().replace(b"damaged.example", b"changed.example")
         )
+    elif damaged == "encrypted":
+        # Set the encryption flag of the entry in the central directory.
+        data = bytearray(target.read_bytes())
+        header = data.rindex(b"PK\x01\x02", 0, data.rindex(b"damaged.txt"))
+        data[header + 8] |= 1
+        target.write_bytes(data)
 
     module = IntrusionLogsModule(target_path=str(target))
     with caplog.at_level(logging.WARNING):

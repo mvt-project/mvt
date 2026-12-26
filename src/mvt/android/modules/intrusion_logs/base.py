@@ -7,7 +7,6 @@ import io
 import json
 import logging
 import zipfile
-import zlib
 from pathlib import Path
 from typing import Optional, Union
 
@@ -164,7 +163,7 @@ class IntrusionLogsModule(MVTModule):
                 elif name.lower().endswith(".zip"):
                     with zipfile.ZipFile(io.BytesIO(data)) as inner:
                         self._walk_zip(inner, prefix=f"{prefix}{name}::")
-            except (zipfile.BadZipFile, zlib.error, EOFError) as exc:
+            except Exception as exc:
                 self.log.warning(
                     "Skipping damaged zip entry %s%s: %s", prefix, name, exc
                 )
