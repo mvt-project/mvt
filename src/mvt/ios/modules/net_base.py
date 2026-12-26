@@ -126,7 +126,7 @@ class NetBase(IOSExtraction):
                     "live_proc_id": row["ZHASPROCESS"],
                     "live_isodate": live_timestamp
                     if row["ZL_TIMESTAMP"]
-                    else first_isodate,
+                    else first_isodate or isodate,
                 }
             )
 
