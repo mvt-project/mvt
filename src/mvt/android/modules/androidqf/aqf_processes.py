@@ -3,6 +3,7 @@
 # Use of this software is governed by the MVT License 1.1 that can be found at
 #   https://license.mvt.re/1.1/
 
+import json
 import logging
 from typing import Optional
 
@@ -33,12 +34,62 @@ class AQFProcesses(ProcessesArtifact, AndroidQFModule):
             results=results,
         )
 
-    def run(self) -> None:
-        ps_files = self._get_files_by_pattern(
-            "*/processes.txt"
-        ) or self._get_files_by_pattern("*/ps.txt")
-        if not ps_files:
+    @staticmethod
+    def _process_command(process: dict) -> str:
+        # The filename can be truncated. Prefer argv[0] for full app names.
+        args = process.get("command_line")
+        if isinstance(args, list) and args and isinstance(args[0], str) and args[0]:
+            return args[0]
+
+        # Older collectors kept the parentheses from /proc/<pid>/stat.
+        name = process.get("filename")
+        if not isinstance(name, str):
+            return ""
+        if name.startswith("(") and name.endswith(")"):
+            return name[1:-1]
+        return name
+
+    def _parse_json(self, data: bytes) -> None:
+        self.results = []
+        try:
+            processes = json.loads(data)
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            self.log.warning("Unable to parse AndroidQF process list as JSON")
+            return
+        if not isinstance(processes, list):
             return
 
-        self.parse(self._get_file_content(ps_files[0]).decode("utf-8"))
-        self.log.info("Identified %d running processes", len(self.results))
+        for process in processes:
+            if not isinstance(process, dict):
+                continue
+            command = self._process_command(process)
+            if not command:
+                continue
+
+            # Don't include the environment or the remaining arguments in reports.
+            result = {"command": command}
+            for key in ("pid", "uid", "ppid", "priority"):
+                if type(process.get(key)) is int:
+                    result[key] = process[key]
+            if isinstance(process.get("state"), str):
+                result["state"] = process["state"]
+            self.results.append(result)
+
+    def run(self) -> None:
+        for name in ("processes.json", "processes.txt", "ps.txt"):
+            files = self._get_files_by_pattern(f"*/{name}")
+            if not files:
+                continue
+
+            data = self._get_file_content(files[0])
+            # AndroidQF 1.7 also stored collector JSON in processes.txt.
+            if name == "processes.json" or (
+                name == "processes.txt" and data.lstrip().startswith(b"[")
+            ):
+                self._parse_json(data)
+                if not self.results:
+                    continue
+            else:
+                self.parse(data.decode("utf-8"))
+            self.log.info("Identified %d running processes", len(self.results))
+            return
