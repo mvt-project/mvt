@@ -4,7 +4,6 @@
 #   https://license.mvt.re/1.1/
 
 import logging
-import operator
 import sqlite3
 from pathlib import Path
 from typing import Optional
@@ -17,6 +16,11 @@ from mvt.common.module_types import (
     ModuleSerializedResult,
     ModuleResults,
 )
+
+
+def _time_or_unknown(timestamp: Optional[str]) -> str:
+    """Return the timestamp for a message, or "unknown time" if there is none."""
+    return timestamp or "unknown time"
 
 
 class NetBase(IOSExtraction):
@@ -101,12 +105,17 @@ class NetBase(IOSExtraction):
         for row in cur:
             # ZPROCESS records can be missing after the JOIN.
             # Handle NULL timestamps.
-            if row["ZFIRSTTIMESTAMP"] and row["ZTIMESTAMP"]:
-                first_isodate = convert_mactime_to_iso(row["ZFIRSTTIMESTAMP"])
-                isodate = convert_mactime_to_iso(row["ZTIMESTAMP"])
-            else:
-                first_isodate = row["ZFIRSTTIMESTAMP"]
-                isodate = row["ZTIMESTAMP"]
+            first_isodate = (
+                convert_mactime_to_iso(row["ZFIRSTTIMESTAMP"])
+                if row["ZFIRSTTIMESTAMP"]
+                else None
+            )
+            isodate = (
+                convert_mactime_to_iso(row["ZTIMESTAMP"]) if row["ZTIMESTAMP"] else None
+            )
+            # Keep a time for a process that has only one of its timestamps.
+            first_isodate = first_isodate or isodate
+            isodate = isodate or first_isodate
 
             if row["ZL_TIMESTAMP"]:
                 live_timestamp = convert_mactime_to_iso(row["ZL_TIMESTAMP"])
@@ -159,9 +168,10 @@ class NetBase(IOSExtraction):
 
         # Only included first_usage and current_usage records when a
         # ZPROCESS entry exists.
+        proc_name = record["proc_name"] or ""
         if (
-            "MANIPULATED" not in record["proc_name"]
-            and "MISSING" not in record["proc_name"]
+            "MANIPULATED" not in proc_name
+            and "MISSING" not in proc_name
             and record["live_proc_id"] is not None
         ):
             records.extend(
@@ -232,7 +242,7 @@ class NetBase(IOSExtraction):
                     if not proc["proc_name"]:
                         msg = (
                             "Found process entry with empty 'proc_name': "
-                            f"{proc['live_proc_id']} at {proc['live_isodate']}"
+                            f"{proc['live_proc_id']} at {_time_or_unknown(proc['live_isodate'])}"
                         )
                     elif len(proc["proc_name"]) == 16:
                         msg += (
@@ -253,7 +263,8 @@ class NetBase(IOSExtraction):
         """Check for missing or manipulate DB entries"""
         # Don't show duplicates for each missing process.
         missing_process_cache = set()
-        for result in sorted(self.results, key=operator.itemgetter("live_isodate")):
+        # Records can have no timestamp, which can't be compared with strings.
+        for result in sorted(self.results, key=lambda r: r["live_isodate"] or ""):
             if result["proc_id"]:
                 continue
 
@@ -261,7 +272,7 @@ class NetBase(IOSExtraction):
             if result["live_proc_id"] not in missing_process_cache:
                 missing_process_cache.add(result["live_proc_id"])
                 self.alertstore.high(
-                    f"Found manipulated process entry {result['live_proc_id']}. Entry on {result['live_isodate']}",
+                    f"Found manipulated process entry {result['live_proc_id']}. Entry on {_time_or_unknown(result['live_isodate'])}",
                     result["live_isodate"],
                     result,
                 )
@@ -292,7 +303,7 @@ class NetBase(IOSExtraction):
             if proc_id not in all_proc_id:
                 previous_proc = results_by_proc[last_proc_id]
                 self.alertstore.low(
-                    f'Missing process {proc_id}. Previous process at "{previous_proc["first_isodate"]}" ({previous_proc["proc_name"]})',
+                    f'Missing process {proc_id}. Previous process at "{_time_or_unknown(previous_proc["first_isodate"])}" ({previous_proc["proc_name"]})',
                     previous_proc["first_isodate"],
                     previous_proc,
                 )
@@ -320,7 +331,7 @@ class NetBase(IOSExtraction):
 
             self.results.append(result)
 
-        self.results = sorted(self.results, key=operator.itemgetter("first_isodate"))
+        self.results = sorted(self.results, key=lambda r: r["first_isodate"] or "")
 
     def check_indicators(self) -> None:
         # check_manipulated/find_deleted require "live_isodate" and
