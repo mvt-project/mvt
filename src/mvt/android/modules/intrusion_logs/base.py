@@ -3,7 +3,6 @@
 # Use of this software is governed by the MVT License 1.1 that can be found at
 #   https://license.mvt.re/1.1/
 
-import datetime
 import io
 import json
 import logging
@@ -18,7 +17,11 @@ except ImportError:
     from backports import zoneinfo  # type: ignore[no-redef]
 
 from mvt.common.module import MVTModule
-from mvt.common.utils import convert_datetime_to_iso, convert_unix_to_iso
+from mvt.common.utils import (
+    convert_datetime_to_local_iso,
+    convert_unix_to_iso,
+    convert_unix_to_utc_datetime,
+)
 
 
 class IntrusionLogsModule(MVTModule):
@@ -129,7 +132,10 @@ class IntrusionLogsModule(MVTModule):
 
             if item.suffix.lower() == ".txt":
                 self.il_files.append(
-                    (f"{prefix}{item.name}", item.read_text(errors="ignore"))
+                    (
+                        f"{prefix}{item.name}",
+                        item.read_text(encoding="utf-8", errors="ignore"),
+                    )
                 )
 
             elif item.suffix.lower() == ".zip":
@@ -378,14 +384,9 @@ class IntrusionLogsModule(MVTModule):
         if tz_name:
             try:
                 device_tz = zoneinfo.ZoneInfo(tz_name)
-                utc_dt = datetime.datetime.fromtimestamp(
-                    event_time_seconds, tz=datetime.timezone.utc
+                return convert_datetime_to_local_iso(
+                    convert_unix_to_utc_datetime(event_time_seconds), device_tz
                 )
-                local_dt = utc_dt.astimezone(device_tz)
-                # Strip tzinfo so that convert_datetime_to_iso outputs the
-                # local wall-clock time without a timezone suffix.  This is
-                # the same pattern used by AQFFiles.
-                return convert_datetime_to_iso(local_dt.replace(tzinfo=None))
             except Exception as e:
                 self.log.warning(
                     "Could not apply device timezone '%s', falling back to UTC: %s",

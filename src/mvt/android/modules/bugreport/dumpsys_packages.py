@@ -46,6 +46,7 @@ class DumpsysPackages(DumpsysPackagesArtifact, BugReportModule):
         content = self.extract_dumpsys_section(
             data.decode("utf-8", errors="replace"), "DUMP OF SERVICE package:"
         )
+        self._warn_if_dump_timed_out(content)
         self.parse(content)
 
         for result in self.results:

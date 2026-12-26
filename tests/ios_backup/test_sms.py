@@ -163,6 +163,22 @@ class TestSMSModule:
         assert m.results[0]["links"] == ["https://badbadbad.example.org/"]
         assert len(m.alertstore.alerts) == 1
 
+    def test_exact_url_indicator(self, indicators_factory, tmp_path):
+        db_path = _copy_of_sms_db(tmp_path)
+        conn = sqlite3.connect(db_path)
+        conn.execute("UPDATE message SET text = 'See (https://evil.example.net/a).'")
+        conn.commit()
+        conn.close()
+        m = SMS(file_path=str(db_path))
+        m.indicators = indicators_factory()
+        m.indicators.ioc_collections[0]["urls"].append("https://evil.example.net/a")
+
+        run_module(m)
+
+        assert m.results[0]["links"] == ["https://evil.example.net/a"]
+        (alert,) = m.alertstore.alerts
+        assert "suspicious URL" in alert.message
+
     def test_timeline_direction(self):
         record = {
             "text": "hello",

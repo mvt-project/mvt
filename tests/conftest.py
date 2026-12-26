@@ -4,6 +4,7 @@
 #   https://license.mvt.re/1.1/
 
 import atexit
+import io
 import logging
 import os
 import shutil
@@ -91,6 +92,14 @@ def set_timezone(monkeypatch):
     yield f
     monkeypatch.undo()
     time.tzset()
+
+
+@pytest.fixture()
+def windows_encoding(monkeypatch):
+    """Use the default encoding of a Western Windows when a caller names none."""
+    monkeypatch.setattr(
+        io, "text_encoding", lambda encoding, stacklevel=2: encoding or "cp1252"
+    )
 
 
 @pytest.fixture()

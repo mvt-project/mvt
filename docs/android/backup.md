@@ -43,6 +43,14 @@ $ mvt-android check-backup --backup-password "password123" --output /path/to/res
 
 Through the `--iocs` argument you can specify a [STIX2](https://oasis-open.github.io/cti-documentation/stix/intro) file defining a list of malicious indicators to check against the records extracted from the backup by MVT. Any matches will be highlighted in the terminal output.
 
+Message times are in UTC by default, because a backup does not name the timezone of the device. Pass its [IANA name](https://en.wikipedia.org/wiki/List_of_tz_database_time_zones) with `--timezone` to get `isodate`, and the times in `alerts_timeline.csv` and `urls.json`, in the local time of the device. `isodate_utc` is always in UTC:
+
+```bash
+$ mvt-android check-backup --timezone Europe/Paris --output /path/to/results/ /path/to/backup.ab
+```
+
+`mvt-android check-androidqf` reads the timezone from the acquisition and applies it to the messages of the nested backup.
+
 ## Alternative ways to unpack and check the backup
 
 If you encounter an issue during the analysis of the backup, you can alternatively use [Android Backup Extractor (ABE)](https://github.com/nelenkov/android-backup-extractor) to convert it to a readable file format. Make sure that java is installed on your system and use the following command:

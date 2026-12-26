@@ -82,6 +82,7 @@ class BrowserHistory(BrowserHistoryArtifact, AndroidQFModule):
         marker = "browser_history/manifest.json"
         prefix = normalized_manifest[: -len(marker)].rstrip("/")
 
+        device_timezone = self._get_zoneinfo()
         for raw_database in databases:
             try:
                 database = validate_manifest_database(raw_database)
@@ -97,6 +98,7 @@ class BrowserHistory(BrowserHistoryArtifact, AndroidQFModule):
                             package=database["package"],
                             profile=database["profile"],
                             source_path=database["device_path"],
+                            device_timezone=device_timezone,
                         )
                     finally:
                         connection.close()

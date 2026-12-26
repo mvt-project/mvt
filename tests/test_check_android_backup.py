@@ -3,9 +3,11 @@
 # Use of this software is governed by the MVT License 1.1 that can be found at
 #   https://license.mvt.re/1.1/
 
+import json
 import logging
 import os
 
+import pytest
 from click.testing import CliRunner
 
 from mvt.android.cli import check_backup
@@ -17,6 +19,44 @@ TEST_BACKUP_PASSWORD = "123456"
 
 
 class TestCheckAndroidBackupCommand:
+    def test_alerts_timeline_header_does_not_claim_a_timezone(self, tmp_path):
+        # Backup SMS dates are in UTC unless --timezone is given.
+        path = os.path.join(get_artifact_folder(), "android_backup/backup.ab")
+        result = CliRunner().invoke(check_backup, ["-o", str(tmp_path), path])
+        assert result.exit_code == 0
+
+        header = (tmp_path / "alerts_timeline.csv").read_text().splitlines()[0]
+        assert header.startswith('"Event Time"')
+
+    @pytest.mark.parametrize(
+        "arguments, expected, warning",
+        [
+            (["--timezone", "Europe/Paris"], "2022-02-22 16:29:41.956000", None),
+            (
+                ["--timezone", "Mars/Olympus_Mons"],
+                "2022-02-22 15:29:41.956000",
+                "Unknown device timezone",
+            ),
+            ([], "2022-02-22 15:29:41.956000", "Pass --timezone"),
+        ],
+        ids=["known", "unknown", "missing"],
+    )
+    def test_timezone_option(self, tmp_path, caplog, arguments, expected, warning):
+        path = os.path.join(get_artifact_folder(), "android_backup/backup.ab")
+
+        result = CliRunner().invoke(
+            check_backup, [*arguments, "-o", str(tmp_path), path]
+        )
+
+        assert result.exit_code == 0
+        messages = json.loads((tmp_path / "sms.json").read_text())
+        assert messages[0]["isodate"] == expected
+        assert messages[0]["isodate_utc"] == "2022-02-22 15:29:41.956000"
+        if warning:
+            assert warning in caplog.text
+        else:
+            assert "device timezone" not in caplog.text
+
     def test_check_encrypted_backup_prompt_valid(self, mocker):
         """Prompt for password on CLI"""
         prompt_mock = mocker.patch(

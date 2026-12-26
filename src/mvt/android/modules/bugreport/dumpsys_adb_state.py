@@ -11,7 +11,7 @@ from typing import Optional
 
 from mvt.android.artifacts.dumpsys_adb import DumpsysADBArtifact
 from mvt.common.module_types import ModuleResults
-from mvt.common.utils import convert_datetime_to_iso
+from mvt.common.utils import convert_datetime_to_iso, convert_datetime_to_local_iso
 
 from .base import BugReportModule
 
@@ -51,6 +51,7 @@ class DumpsysADBState(DumpsysADBArtifact, BugReportModule):
             b"DUMP OF SERVICE adb:",
             binary=True,
         )
+        self._warn_if_dump_timed_out(content)
         self.parse(content)
         if self.results:
             self.log.info(
@@ -97,6 +98,13 @@ class DumpsysADBState(DumpsysADBArtifact, BugReportModule):
         except (OSError, OverflowError, TypeError, ValueError):
             return None
 
+    def _event_time(self, last_connected: Optional[datetime.datetime]) -> str:
+        """Alert time on the device's clock, or in UTC if its timezone is unknown."""
+        device_timezone = self._device_timezone()
+        if last_connected and device_timezone:
+            return convert_datetime_to_local_iso(last_connected, device_timezone)
+        return convert_datetime_to_iso(last_connected)
+
     def _trusted_keys(self) -> list[dict]:
         """Return unique trusted keys, preferring keystore connection metadata."""
         trusted_keys = []
@@ -139,9 +147,7 @@ class DumpsysADBState(DumpsysADBArtifact, BugReportModule):
             last_connected = self._parse_last_connected(
                 trusted_key.get("last_connected")
             )
-            event_time = (
-                convert_datetime_to_iso(last_connected) if last_connected else ""
-            )
+            event_time = self._event_time(last_connected)
 
             if not self._is_valid_key(key):
                 self.alertstore.low(

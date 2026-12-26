@@ -10,6 +10,7 @@ import json
 import logging
 import os
 import re
+import zoneinfo
 from dataclasses import asdict, is_dataclass
 from typing import Any, Iterator, Optional, Union
 
@@ -77,6 +78,50 @@ def convert_datetime_to_iso(date_time: Optional[datetime.datetime]) -> str:
         # Timezone aware object - convert to UTC
         date_time = date_time.astimezone(tz=datetime.timezone.utc)
     return date_time.strftime("%Y-%m-%d %H:%M:%S.%f")
+
+
+def convert_datetime_to_local_iso(
+    date_time: datetime.datetime, timezone: datetime.tzinfo
+) -> str:
+    """Converts a datetime to an ISO string on the clock of another timezone.
+
+    :param date_time: Timezone-aware datetime.
+    :type date_time: datetime.datetime
+    :param timezone: Timezone to convert to, such as the one of the device.
+    :type timezone: datetime.tzinfo
+    :returns: ISO datetime string in YYYY-mm-dd HH:MM:SS.ms format, in the given
+        timezone and without an offset.
+    :rtype: str
+
+    """
+    try:
+        local_time = date_time.astimezone(timezone)
+    except OverflowError:
+        # Dates at the limits of what Python can represent have no local time.
+        return convert_datetime_to_iso(date_time)
+    # Without tzinfo, convert_datetime_to_iso() does not convert back to UTC.
+    return convert_datetime_to_iso(local_time.replace(tzinfo=None))
+
+
+def get_zoneinfo_or_utc(name: Optional[str], log: logging.Logger) -> datetime.tzinfo:
+    """Loads a timezone by name, or UTC if the name is missing or unusable.
+
+    :param name: IANA timezone name, such as "Europe/Paris".
+    :type name: Optional[str]
+    :param log: Logger to warn about an unusable name.
+    :type log: logging.Logger
+    :returns: The timezone, or UTC.
+    :rtype: datetime.tzinfo
+
+    """
+    if not name:
+        return datetime.timezone.utc
+    try:
+        return zoneinfo.ZoneInfo(name)
+    except (OSError, ValueError, zoneinfo.ZoneInfoNotFoundError):
+        # Names of directories, such as "Europe", raise an OSError.
+        log.warning("Unknown device timezone %s, using UTC", name)
+        return datetime.timezone.utc
 
 
 def convert_unix_to_utc_datetime(
@@ -150,15 +195,43 @@ def convert_mactime_to_iso(timestamp: int, from_2001: bool = True):
     return convert_datetime_to_iso(convert_mactime_to_datetime(timestamp, from_2001))
 
 
-def check_for_links(text: str) -> list:
-    """Checks if a given text contains HTTP links.
+# Quotes and angle brackets are not valid in a URL, but they surround URLs in
+# JSON, HTML and Markdown text.
+URL_REGEX = re.compile(r"https?://[^\s\"<>]+", re.IGNORECASE)
+URL_BRACKETS = {")": "(", "]": "[", "}": "{"}
+# Punctuation that follows a URL in a sentence or in structured text. All of it
+# but the typographic characters can also end a URL, which is much rarer.
+URL_TRAILING_PUNCTUATION = "',.;:!?\\\u2026\u2018\u2019\u201c\u201d\u201e\u00ab\u00bb"
+
+
+def check_for_links(text: str) -> list[str]:
+    """Finds the HTTP links in a text, without the punctuation that follows them.
 
     :param text: Any provided text.
     :type text: str
-    :returns: Search results.
+    :returns: The links, in the order of the text.
+    :rtype: list[str]
 
     """
-    return re.findall(r"(?P<url>https?://[^\s]+)", text, re.IGNORECASE)
+    links = []
+    for url in URL_REGEX.findall(text):
+        unopened = {
+            closing: url.count(closing) - url.count(opening)
+            for closing, opening in URL_BRACKETS.items()
+        }
+        end = len(url)
+        while end:
+            last = url[end - 1]
+            if unopened.get(last, 0) > 0:
+                # Keep brackets that the URL itself opens, as in "/a_(b)".
+                unopened[last] -= 1
+            elif last not in URL_TRAILING_PUNCTUATION:
+                break
+            end -= 1
+        # Skip a scheme that only punctuation follows, as in "https://...".
+        if not url[:end].endswith("://"):
+            links.append(url[:end])
+    return links
 
 
 # Note: taken from here:

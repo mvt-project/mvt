@@ -54,6 +54,26 @@ User state[attributes:{id=10, currentUser=false}
      Enabled services:{{com.other.app/.Helper}}
 """
 
+# AOSP closes each section on the line that opens it. User 10 has a shortcut to a
+# service, which is printed before the first section of that user.
+TWO_USERS_WITH_SHORTCUT = """\
+ACCESSIBILITY MANAGER (dumpsys accessibility)
+User state[
+     attributes:{id=0, touchExplorationEnabled=false, installedServiceCount=1}
+     shortcut key:{}
+     Bound services:{}
+     Enabled services:{{com.example.app/.Service}}
+     Binding services:{}
+     Crashed services:{}
+User state[
+     attributes:{id=10, touchExplorationEnabled=false, installedServiceCount=1}
+     shortcut key:{com.other.app/.Helper}
+     Bound services:{}
+     Enabled services:{}
+     Binding services:{}
+     Crashed services:{}
+"""
+
 
 class _IndicatorsMatching:
     """Minimal stand-in: matches one package id, like the STIX2 loader would."""
@@ -153,3 +173,58 @@ class TestAccessibilityServiceState:
             "installed, not enabled" in alert.message
             for alert in artifact.alertstore.alerts
         )
+
+    def test_a_section_closed_on_its_own_line_takes_no_more_lines(self):
+        artifact = DumpsysAccessibilityArtifact()
+        artifact.parse(TWO_USERS_WITH_SHORTCUT)
+        services = [record for record in artifact.results if record["component"]]
+        assert [
+            (record["user_id"], record["component"], record["enabled"])
+            for record in services
+        ] == [(0, "com.example.app/.Service", True)]
+        # User 10 states one installed service and names none.
+        unlisted = [record for record in artifact.results if not record["component"]]
+        assert [
+            (record["user_id"], record["unnamed_service_count"]) for record in unlisted
+        ] == [(10, 1)]
+
+    def test_a_section_does_not_continue_into_the_next_user(self):
+        # The last line of the section also closes it, so no line has a single "}".
+        artifact = DumpsysAccessibilityArtifact()
+        artifact.parse(
+            """\
+User state[
+     attributes:{id=0, installedServiceCount=2}
+     Crashed services:{{com.example.app/.First},
+          {com.example.app/.Second}}
+User state[
+     attributes:{id=10, installedServiceCount=1}
+     shortcut key:{com.other.app/.Helper}
+"""
+        )
+        assert [
+            (record["user_id"], record["component"], record["unnamed_service_count"])
+            for record in artifact.results
+        ] == [
+            (0, "com.example.app/.First", None),
+            (0, "com.example.app/.Second", None),
+            (10, None, 1),
+        ]
+
+    def test_window_titles_after_the_last_section_are_not_services(self):
+        artifact = DumpsysAccessibilityArtifact()
+        artifact.parse(
+            """\
+User state[
+     attributes:{id=0, installedServiceCount=1}
+     Enabled services:{}
+     Crashed services:{}
+
+Window attributes:[{1=AccessibilityWindowAttributes{mAccessibilityWindowTitle=\
+com.android.settings/com.android.settings.SubSettings}}]
+"""
+        )
+        assert [
+            (record["component"], record["unnamed_service_count"])
+            for record in artifact.results
+        ] == [(None, 1)]

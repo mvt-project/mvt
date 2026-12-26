@@ -68,7 +68,8 @@ class NetBase(IOSExtraction):
                 SELECT ZFIRSTTIMESTAMP, ZTIMESTAMP, ZPROCNAME, ZBUNDLENAME, Z_PK,
                     NULL, NULL, NULL, NULL, NULL, NULL, NULL
                 FROM ZPROCESS WHERE Z_PK NOT IN
-                    (SELECT ZHASPROCESS FROM ZLIVEUSAGE);
+                    (SELECT ZHASPROCESS FROM ZLIVEUSAGE
+                     WHERE ZHASPROCESS IS NOT NULL);
             """
             )
         except sqlite3.OperationalError:
@@ -92,7 +93,8 @@ class NetBase(IOSExtraction):
                 SELECT ZFIRSTTIMESTAMP, ZTIMESTAMP, ZPROCNAME, ZBUNDLENAME, Z_PK,
                     NULL, NULL, NULL, NULL, NULL
                 FROM ZPROCESS WHERE Z_PK NOT IN
-                    (SELECT ZHASPROCESS FROM ZLIVEUSAGE);
+                    (SELECT ZHASPROCESS FROM ZLIVEUSAGE
+                     WHERE ZHASPROCESS IS NOT NULL);
             """
             )
 
