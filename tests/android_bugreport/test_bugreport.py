@@ -6,7 +6,10 @@
 import logging
 import os
 import shutil
+import zipfile
 from pathlib import Path
+
+import pytest
 
 from mvt.android.modules.bugreport.dumpsys_appops import DumpsysAppops
 from mvt.android.modules.bugreport.dumpsys_getprop import DumpsysGetProp
@@ -166,3 +169,49 @@ class TestBugreportAnalysis:
         assert len(module.results) == 1
         assert module.results[0]["sources"]["protobuf"]["parsed"] is True
         assert module.results[0]["timestamp"] == expected.results[0]["timestamp"]
+        assert module.results[0]["timestamp_source"] == "tombstone"
+        assert "timestamp_source" not in module.results[0]["differences"]
+
+    @pytest.mark.parametrize("unpacked", [True, False])
+    def test_tombstone_time_taken_from_the_file_is_logged(
+        self, tmp_path, caplog, unpacked
+    ):
+        samples = "android_data/bugreport_tombstones"
+        files = {
+            "tombstone_00": "android_data/bugreport/FS/data/tombstones/tombstone_00",
+            "tombstone_01.pb": f"{samples}/tombstone_empty_timestamp.pb",
+        }
+        if unpacked:
+            module = self._run_tombstones(tmp_path, files)
+        else:
+            module = Tombstones()
+            with zipfile.ZipFile(tmp_path / "bugreport.zip", "w") as archive:
+                for name, artifact in files.items():
+                    archive.write(
+                        os.path.join(get_artifact_folder(), artifact),
+                        f"FS/data/tombstones/{name}",
+                    )
+            with zipfile.ZipFile(tmp_path / "bugreport.zip") as archive:
+                module.from_zip(archive, archive.namelist())
+                run_module(module)
+
+        assert [result["timestamp_source"] for result in module.results] == [
+            "tombstone",
+            "file",
+        ]
+        (message,) = [
+            record.getMessage()
+            for record in caplog.records
+            if "time of the crash" in record.getMessage()
+        ]
+        assert "tombstone_01" in message
+        assert "tombstone_00" not in message
+        # Only the files of an unpacked bugreport can carry another time.
+        assert ("unpacked" in message) is unpacked
+
+    def test_tombstone_time_is_not_logged_when_stated(self, tmp_path, caplog):
+        text = "android_data/bugreport/FS/data/tombstones/tombstone_00"
+        module = self._run_tombstones(tmp_path, {"tombstone_00": text})
+
+        assert module.results[0]["timestamp_source"] == "tombstone"
+        assert "time of the crash" not in caplog.text

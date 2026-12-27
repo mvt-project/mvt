@@ -220,6 +220,7 @@ class TestTombstoneCrashArtifact:
         result = tombstone_artifact.results[0]
         assert result["timestamp"] == "2019-08-01 09:15:30.000000"
         assert result["timestamp_utc"] == timestamp_utc
+        assert result["timestamp_source"] == "file"
         assert result["uid"] is None
         assert result["pid"] == 9850
         assert result["signal_info"]["name"] == "SIGSEGV"
@@ -293,6 +294,7 @@ class TestTombstoneCrashArtifact:
         # Timelines use the device's wall clock; the offset gives the UTC time.
         assert tombstone_result.get("timestamp") == "2023-04-12 12:32:40.518290"
         assert tombstone_result.get("timestamp_utc") == "2023-04-12 10:32:40.518290"
+        assert tombstone_result.get("timestamp_source") == "tombstone"
 
     def test_tombstone_pb_empty_timestamp(self):
         """Test parsing a protobuf tombstone with an empty timestamp."""
@@ -312,6 +314,7 @@ class TestTombstoneCrashArtifact:
         # When tombstone has empty timestamp, should use file modification time
         assert result.get("timestamp") == "2024-01-15 10:30:45.123456"
         assert result.get("timestamp_utc") is None
+        assert result.get("timestamp_source") == "file"
         assert result.get("pid") == 12345
         assert result.get("uid") == 1000
         assert result.get("signal_info", {}).get("name") == "SIGSEGV"
@@ -357,6 +360,7 @@ class TestTombstoneCrashArtifact:
 
         # Verify whitespace timestamp is treated as empty
         assert result.get("timestamp") == "2024-03-10 08:00:00.000000"
+        assert result.get("timestamp_source") == "file"
         assert result.get("pid") == 11111
         assert result.get("uid") == 2000
         assert result.get("signal_info", {}).get("name") == "SIGILL"

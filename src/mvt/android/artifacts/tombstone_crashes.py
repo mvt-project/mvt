@@ -4,7 +4,7 @@
 #   https://license.mvt.re/1.1/
 
 import datetime
-from typing import List, Optional
+from typing import List, Literal, Optional
 
 import pydantic
 import betterproto2
@@ -60,6 +60,8 @@ class TombstoneCrashResult(pydantic.BaseModel):
     arch: Optional[str] = None
     timestamp: str  # We store the timestamp as a string to avoid timezone issues
     timestamp_utc: Optional[str] = None  # Only set when the offset is known
+    # "file" if the tombstone does not state when the crash happened
+    timestamp_source: Literal["tombstone", "file"]
     process_uptime: Optional[int] = None
     command_line: Optional[List[str]] = None
     pid: int
@@ -152,6 +154,9 @@ class TombstoneCrashArtifact(AndroidArtifact):
         tombstone_dict["timestamp"], tombstone_dict["timestamp_utc"] = (
             self._parse_timestamp_string(tombstone_pb.timestamp, file_timestamp)
         )
+        tombstone_dict["timestamp_source"] = (
+            "tombstone" if tombstone_pb.timestamp.strip() else "file"
+        )
         tombstone_dict["file_name"] = file_name
         tombstone_dict["file_timestamp"], tombstone_dict["file_timestamp_utc"] = (
             self._parse_timestamp_string("", file_timestamp)
@@ -198,6 +203,9 @@ class TombstoneCrashArtifact(AndroidArtifact):
 
         # Android 9 and older do not print the time of the crash. The file is
         # written when the process crashes, so use its time instead.
+        tombstone_dict["timestamp_source"] = (
+            "tombstone" if "timestamp" in tombstone_dict else "file"
+        )
         tombstone_dict.setdefault("timestamp", local_time)
         tombstone_dict.setdefault("timestamp_utc", utc_time)
 
