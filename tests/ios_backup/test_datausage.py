@@ -13,6 +13,7 @@ import pytest
 from mvt.common.indicators import Indicators
 from mvt.common.module import run_module
 from mvt.common.alerts import AlertLevel
+from mvt.common.utils import convert_mactime_to_iso
 from mvt.ios.modules.mixed.net_datausage import DATAUSAGE_BACKUP_IDS, Datausage
 
 from ..utils import get_ios_backup_folder
@@ -102,3 +103,78 @@ class TestDatausageModule:
             for alert in m.alertstore.alerts
             if alert.level == AlertLevel.CRITICAL
         }
+
+    @pytest.mark.parametrize(
+        "statement, mactime",
+        [
+            # A process without timestamps and without a usage record.
+            (
+                "INSERT INTO ZPROCESS (Z_PK, ZPROCNAME) "
+                "SELECT max(Z_PK) + 1, 'x' FROM ZPROCESS",
+                None,
+            ),
+            # Processes with only one of their two timestamps.
+            (
+                "INSERT INTO ZPROCESS (Z_PK, ZPROCNAME, ZFIRSTTIMESTAMP) "
+                "SELECT max(Z_PK) + 1, 'x', 588700000 FROM ZPROCESS",
+                588700000,
+            ),
+            (
+                "INSERT INTO ZPROCESS (Z_PK, ZPROCNAME, ZTIMESTAMP) "
+                "SELECT max(Z_PK) + 1, 'x', 588700000 FROM ZPROCESS",
+                588700000,
+            ),
+            # A usage record without a process and without a timestamp.
+            ("INSERT INTO ZLIVEUSAGE (ZHASPROCESS) VALUES (NULL)", None),
+        ],
+        ids=["process", "process_first_seen", "process_last_seen", "live_usage"],
+    )
+    def test_missing_timestamps(self, tmp_path, indicator_file, statement, mactime):
+        """A record without a timestamp must not keep the other records from
+        being checked for indicators, nor from being added to the timeline."""
+        backup_path = tmp_path / "backup"
+        shutil.copytree(get_ios_backup_folder(), backup_path)
+        file_id = DATAUSAGE_BACKUP_IDS[0]
+        conn = sqlite3.connect(backup_path / file_id[:2] / file_id)
+        conn.execute(statement)
+        conn.commit()
+        conn.close()
+
+        m = Datausage(target_path=str(backup_path))
+        ind = Indicators(log=logging.getLogger())
+        ind.parse_stix2(indicator_file)
+        ind.ioc_collections[0]["processes"].append("CumulativeUsageTracker")
+        m.indicators = ind
+        run_module(m)
+
+        critical_alerts = [
+            alert for alert in m.alertstore.alerts if alert.level == AlertLevel.CRITICAL
+        ]
+        assert len(critical_alerts) == 2
+        assert len(m.timeline) == 61
+        added = [
+            entry
+            for entry in m.timeline
+            if entry["data"].startswith(("x (", "MANIPULATED"))
+        ]
+        expected = convert_mactime_to_iso(mactime) if mactime else None
+        assert [entry["timestamp"] or None for entry in added] == [expected]
+        for result in m.results:
+            assert isinstance(result["first_isodate"], (str, type(None)))
+
+    def test_serialize_without_process_name(self):
+        m = Datausage()
+        record = dict.fromkeys(
+            [
+                "first_isodate",
+                "isodate",
+                "proc_name",
+                "bundle_id",
+                "proc_id",
+                "wwan_in",
+                "wwan_out",
+                "live_proc_id",
+                "live_isodate",
+            ]
+        )
+        assert [r["event"] for r in m.serialize(record)] == ["live_usage"]
