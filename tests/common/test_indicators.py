@@ -7,6 +7,8 @@ import json
 import logging
 import os
 import shutil
+import subprocess
+import sys
 import threading
 
 import pytest
@@ -31,6 +33,86 @@ class TestIndicators:
         assert len(ind.ioc_collections[0]["files_sha256"]) == 1
         assert len(ind.ioc_collections[0]["files_sha1"]) == 1
         assert len(ind.ioc_collections[0]["urls"]) == 1
+
+    def test_parse_stix2_preserves_equals_and_escaped_values(self, tmp_path):
+        stix_file = tmp_path / "equals.stix2"
+        stix_file.write_text(
+            json.dumps(
+                {
+                    "objects": [
+                        {
+                            "type": "indicator",
+                            "id": "indicator--url",
+                            "pattern": "[url:value='https://example.com/O\\'Brien?id=1']",
+                        },
+                        {
+                            "type": "indicator",
+                            "id": "indicator--path",
+                            "pattern": r"[file:path='C:\\Users\\O\'Brien']",
+                        },
+                    ]
+                }
+            )
+        )
+
+        ind = Indicators(log=logging)
+        ind.load_indicators_files([str(stix_file)], load_default=False)
+
+        assert ind.ioc_collections[0]["urls"] == ["https://example.com/O'Brien?id=1"]
+        assert ind.ioc_collections[0]["file_paths"] == [r"C:\Users\O'Brien"]
+
+    @pytest.mark.parametrize(
+        "pattern",
+        [
+            "not a STIX pattern",
+            r"[domain-name:value='example.org\']",
+            "[domain-name:value='" + "\\\\" * 5000,
+        ],
+        ids=["unsupported", "escaped-closing-quote", "unterminated-backslashes"],
+    )
+    def test_parse_stix2_skips_malformed_indicator_pattern(self, tmp_path, pattern):
+        stix_file = tmp_path / "malformed.stix2"
+        stix_file.write_text(
+            json.dumps(
+                {
+                    "objects": [
+                        {
+                            "type": "indicator",
+                            "id": "indicator--malformed",
+                            "pattern": pattern,
+                        },
+                        {
+                            "type": "indicator",
+                            "id": "indicator--domain",
+                            "pattern": "[domain-name:value='example.org']",
+                        },
+                    ]
+                }
+            )
+        )
+
+        # Keep a regex regression from blocking the pytest process.
+        script = """
+import json
+import logging
+import sys
+
+from mvt.common.indicators import Indicators
+
+ind = Indicators(log=logging)
+ind.load_indicators_files([sys.argv[1]], load_default=False)
+print(json.dumps(ind.ioc_collections[0]["domains"]))
+"""
+        result = subprocess.run(
+            [sys.executable, "-c", script, str(stix_file)],
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=10,
+            env={**os.environ, "XDG_CONFIG_HOME": str(tmp_path)},
+        )
+        assert json.loads(result.stdout) == ["example.org"]
+        assert "indicator--malformed" in result.stderr
 
     def test_parse_stix2_amnesty(self):
         """
@@ -388,8 +470,6 @@ class TestIndicators:
         """STIX2 spec requires single-quoted algorithm names that contain hyphens,
         e.g. file:hashes.'SHA-256'. Verify MVT accepts both spec-compliant and
         non-standard lowercase spellings for MD5, SHA-1 and SHA-256."""
-        import json
-
         sha256_hash = "570cd76bf49cf52e0cb347a68bdcf0590b2eaece134e1b1eba7e8d66261bdbe6"
         sha1_hash = "da0611a300a9ce9aa7a09d1212f203fca5856794"
         md5_hash = "d41d8cd98f00b204e9800998ecf8427e"
