@@ -15,6 +15,7 @@ INTERESTING_PROPERTIES = [
     "gsm.sim.operator.iso-country",
     "persist.sys.timezone",
     "ro.boot.serialno",
+    "ro.build.characteristics",
     "ro.build.version.sdk",
     "ro.build.version.security_patch",
     "ro.product.cpu.abi",
@@ -39,16 +40,35 @@ class GetProp(AndroidArtifact):
         for name, value in rxp.findall(entry):
             self.results.append({"name": name, "value": value})
 
+    def get_property(self, name: str) -> str | None:
+        """Get the value of a property from the getprop results."""
+        for entry in self.results:
+            if entry["name"] == name:
+                return entry["value"]
+        return None
+
     def get_device_timezone(self) -> str | None:
         """
         Get the device timezone from the getprop results
 
         Used in other moduels to calculate the timezone offset
         """
-        for entry in self.results:
-            if entry["name"] == "persist.sys.timezone":
-                return entry["value"]
-        return None
+        return self.get_property("persist.sys.timezone")
+
+    def get_device_characteristics(self) -> List[str]:
+        """Get the form factors declared in ro.build.characteristics.
+
+        Android stores them as a comma-separated list, for example
+        "nosdcard,watch" on a Wear OS watch and "default" on most phones.
+        """
+        value = self.get_property("ro.build.characteristics")
+        if not value:
+            return []
+        return [item.strip() for item in value.split(",") if item.strip()]
+
+    def is_watch(self) -> bool:
+        """Check whether the device declares the Android watch form factor."""
+        return "watch" in self.get_device_characteristics()
 
     def check_indicators(self) -> None:
         for entry in self.results:

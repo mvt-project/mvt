@@ -79,6 +79,17 @@ class LocationdClients(IOSExtraction):
             return
 
         for result in self.results:
+            # An IOC match applies to the client, not to one of its dates, and the
+            # order of self.timestamps is not chronological. Use the latest date
+            # to place the alert at the last recorded location activity.
+            event_time = max(
+                (
+                    result[timestamp]
+                    for timestamp in self.timestamps
+                    if result.get(timestamp)
+                ),
+                default="",
+            )
             parts = result["package"].split("/")
             proc_name = parts[len(parts) - 1]
 
@@ -86,7 +97,7 @@ class LocationdClients(IOSExtraction):
             if ioc_match:
                 self.alertstore.high(
                     f"Found a suspicious process name in LocationD entry {result['package']}",
-                    "",
+                    event_time,
                     result,
                     matched_indicator=ioc_match.ioc,
                 )
@@ -97,7 +108,7 @@ class LocationdClients(IOSExtraction):
                 if ioc_match:
                     self.alertstore.high(
                         f"Found a suspicious process name in LocationD entry {result['package']}",
-                        "",
+                        event_time,
                         result,
                         matched_indicator=ioc_match.ioc,
                     )
@@ -107,7 +118,7 @@ class LocationdClients(IOSExtraction):
                 if ioc_match:
                     self.alertstore.high(
                         f"Found a known malicious domain in LocationD entry {result['package']}",
-                        "",
+                        event_time,
                         result,
                         matched_indicator=ioc_match.ioc,
                     )
@@ -118,7 +129,7 @@ class LocationdClients(IOSExtraction):
                 if ioc_match:
                     self.alertstore.high(
                         f"Found a suspicious file path in LocationD entry {result['Executable']}",
-                        "",
+                        event_time,
                         result,
                         matched_indicator=ioc_match.ioc,
                     )
@@ -133,7 +144,7 @@ class LocationdClients(IOSExtraction):
                 if ioc_match:
                     self.alertstore.high(
                         f"Found a suspicious file path in LocationD entry {result['Registered']}",
-                        "",
+                        event_time,
                         result,
                         matched_indicator=ioc_match.ioc,
                     )

@@ -98,6 +98,8 @@ class DumpsysAccessibilityArtifact(AndroidArtifact):
             user_match = re.search(r"attributes:\{id=(\d+)", line)
             if user_match:
                 user_id = int(user_match.group(1))
+                # A section never continues into the next user.
+                state = None
 
             count_match = re.search(r"installedServiceCount=(\d+)", line)
             if count_match:
@@ -120,6 +122,10 @@ class DumpsysAccessibilityArtifact(AndroidArtifact):
                     )
                     service[self._state_field(state)] = True
                     service["accessibility_tool"] = "(A11yTool)" in inline
+                # AOSP opens and closes a section on one line. The lines after it,
+                # such as the shortcut targets of the next user, are not part of it.
+                if inline.count("}") > inline.count("{"):
+                    state = None
                 continue
 
             if not state:

@@ -6,6 +6,8 @@
 import logging
 import os
 
+import pytest
+
 from mvt.common.indicators import Indicators
 from mvt.common.module import run_module
 from mvt.ios.modules.mixed.calendar import Calendar
@@ -44,3 +46,44 @@ class TestCalendarModule:
         assert len(m.results) == 1
         assert len(m.timeline) == 4
         assert len(m.alertstore.alerts) == 1
+        assert m.alertstore.alerts[0].event_time == m.results[0]["creation_date"]
+
+    @pytest.mark.parametrize(
+        "dates, expected",
+        [
+            (
+                {
+                    "creation_date": "2021-03-05 12:00:00.000000",
+                    "last_modified": "2021-03-06 12:00:00.000000",
+                },
+                "2021-03-05 12:00:00.000000",
+            ),
+            (
+                {
+                    "creation_date": None,
+                    "last_modified": "2021-03-06 12:00:00.000000",
+                },
+                "2021-03-06 12:00:00.000000",
+            ),
+            (
+                {"creation_date": None, "last_modified": None},
+                "2019-01-01 09:00:00.000000",
+            ),
+        ],
+    )
+    def test_quadream_alert_time_of_backdated_event(self, dates, expected):
+        m = Calendar()
+        m.results = [
+            {
+                "summary": "Meeting",
+                "description": "Notes",
+                "uuid": "test-event",
+                "participant_email": None,
+                "start_date": "2019-01-01 09:00:00.000000",
+                **dates,
+            }
+        ]
+
+        m.check_indicators()
+
+        assert [alert.event_time for alert in m.alertstore.alerts] == [expected]

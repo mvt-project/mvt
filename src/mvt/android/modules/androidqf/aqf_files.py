@@ -3,14 +3,8 @@
 # Use of this software is governed by the MVT License 1.1 that can be found at
 #   https://license.mvt.re/1.1/
 
-import datetime
 import json
 import logging
-
-try:
-    import zoneinfo
-except ImportError:
-    from backports import zoneinfo  # type: ignore
 from typing import Optional
 
 from mvt.android.modules.androidqf.base import AndroidQFModule
@@ -19,7 +13,10 @@ from mvt.common.module_types import (
     ModuleResults,
     ModuleSerializedResult,
 )
-from mvt.common.utils import convert_datetime_to_iso
+from mvt.common.utils import (
+    convert_datetime_to_local_iso,
+    convert_unix_to_utc_datetime,
+)
 
 SUSPICIOUS_PATHS = [
     "/data/local/tmp/",
@@ -90,7 +87,10 @@ class AQFFiles(AndroidQFModule):
             ioc_match = self.indicators.check_file_path(result["path"])
             if ioc_match:
                 self.alertstore.critical(
-                    ioc_match.message, "", result, matched_indicator=ioc_match.ioc
+                    ioc_match.message,
+                    result.get("modified_time") or "",
+                    result,
+                    matched_indicator=ioc_match.ioc,
                 )
                 continue
 
@@ -105,7 +105,7 @@ class AQFFiles(AndroidQFModule):
                         file_type = "executable "
 
                     msg = f'Found {file_type}file at suspicious path "{result["path"]}"'
-                    self.alertstore.high(msg, "", result)
+                    self.alertstore.high(msg, result.get("modified_time") or "", result)
 
             for hash_key in ("sha256", "sha1", "md5"):
                 file_hash = result.get(hash_key, "")
@@ -114,16 +114,15 @@ class AQFFiles(AndroidQFModule):
                 ioc_match = self.indicators.check_file_hash(file_hash)
                 if ioc_match:
                     self.alertstore.critical(
-                        ioc_match.message, "", result, matched_indicator=ioc_match.ioc
+                        ioc_match.message,
+                        result.get("modified_time") or "",
+                        result,
+                        matched_indicator=ioc_match.ioc,
                     )
                     break
 
     def run(self) -> None:
-        if timezone := self._get_device_timezone():
-            device_timezone = zoneinfo.ZoneInfo(timezone)
-        else:
-            self.log.warning("Unable to determine device timezone, using UTC")
-            device_timezone = zoneinfo.ZoneInfo("UTC")
+        device_timezone = self._get_zoneinfo()
 
         for file in self._get_files_by_pattern("*/files.json"):
             rawdata = self._get_file_content(file).decode("utf-8", errors="ignore")
@@ -136,21 +135,21 @@ class AQFFiles(AndroidQFModule):
                         continue
                     data.append(json.loads(line))
 
+            if not data:
+                # AndroidQF writes `null` when it could not list any file.
+                self.log.warning(
+                    "The list of files in this acquisition is empty, so no files "
+                    "were checked. The collection of files probably failed."
+                )
+                break
+
             for file_data in data:
                 for ts in ["access_time", "changed_time", "modified_time"]:
                     if ts in file_data:
-                        utc_timestamp = datetime.datetime.fromtimestamp(
-                            file_data[ts], tz=datetime.timezone.utc
+                        file_data[ts] = convert_datetime_to_local_iso(
+                            convert_unix_to_utc_datetime(file_data[ts]),
+                            device_timezone,
                         )
-                        # Convert the UTC timestamp to local time on Android device's local timezone
-                        local_timestamp = utc_timestamp.astimezone(device_timezone)
-
-                        # Preserve the device-local wall-clock time while using
-                        # the project-wide ISO conversion helper.
-                        local_timestamp = local_timestamp.replace(
-                            tzinfo=datetime.timezone.utc
-                        )
-                        file_data[ts] = convert_datetime_to_iso(local_timestamp)
 
                 self.results.append(file_data)
 

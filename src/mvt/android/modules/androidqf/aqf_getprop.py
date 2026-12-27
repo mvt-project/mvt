@@ -44,3 +44,9 @@ class AQFGetProp(GetPropArtifact, AndroidQFModule):
 
         self.parse(data)
         self.log.info("Extracted a total of %d properties", len(self.results))
+
+    def check_indicators(self) -> None:
+        if self.is_watch():
+            model = self.get_property("ro.product.model") or "unknown model"
+            self.log.info("Detected an Android watch (%s)", model)
+        super().check_indicators()

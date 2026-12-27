@@ -8,6 +8,7 @@ import sqlite3
 from base64 import b64encode
 from typing import Optional
 
+from mvt.common.module import DatabaseCorruptedError
 from mvt.common.module_types import (
     ModuleAtomicResult,
     ModuleResults,
@@ -23,6 +24,40 @@ SMS_BACKUP_IDS = [
 SMS_ROOT_PATHS = [
     "private/var/mobile/Library/SMS/sms.db",
 ]
+
+
+def _attributed_body_text(blob: bytes) -> str:
+    """Get the text of an attributedBody value.
+
+    The value is an NSAttributedString in the "typedstream" format of
+    NSArchiver. The text is its first string: UTF-8 bytes, after a length in one
+    byte, or in two or four bytes that follow the marker 0x81 or 0x82. The result
+    is empty if the value has no such string, or if the value is incomplete.
+    """
+    if not blob.startswith(b"\x04\x0bstreamtyped"):
+        return ""
+
+    marker = b"\x84\x01+"
+    start = blob.find(marker)
+    if start < 0:
+        return ""
+
+    start += len(marker)
+    prefix = blob[start : start + 1]
+    start += 1
+    if prefix in (b"\x81", b"\x82"):
+        size = 2 if prefix == b"\x81" else 4
+        prefix = blob[start : start + size]
+        if len(prefix) < size:
+            return ""
+        start += size
+
+    # A part of the text can hold a part of a URL, so return no text at all.
+    text = blob[start : start + int.from_bytes(prefix, "little")]
+    if not prefix or len(text) < int.from_bytes(prefix, "little"):
+        return ""
+
+    return text.decode("utf-8", errors="replace")
 
 
 class SMS(IOSExtraction):
@@ -48,12 +83,18 @@ class SMS(IOSExtraction):
 
     def serialize(self, record: ModuleAtomicResult) -> ModuleSerializedResult:
         text = record["text"].replace("\n", "\\n")
-        sms_data = f'{record["service"]}: {record["guid"]} "{text}" from {record["phone_number"]} ({record["account"]})'
+        sent = record.get("direction") == "sent"
+        preposition = "to" if sent else "from"
+        handle = record["phone_number"] or "unknown handle"
+        sms_data = (
+            f'{record["service"]}: {record["guid"]} "{text}" '
+            f'{preposition} {handle} ({record["account"]})'
+        )
         records = [
             {
                 "timestamp": record["isodate"],
                 "module": self.__class__.__name__,
-                "event": "sms_received",
+                "event": "sms_sent" if sent else "sms_received",
                 "data": sms_data,
             },
         ]
@@ -76,11 +117,16 @@ class SMS(IOSExtraction):
             if message.get("text", "").startswith(alert_old) or message.get(
                 "text", ""
             ).startswith(alert_new):
-                self.alertstore.high(
-                    f"Apple warning about state-sponsored attack received on {message['isodate']}",
-                    message["isodate"],
-                    message,
-                )
+                timestamp = message["isodate"]
+                if message.get("direction") == "sent":
+                    description = (
+                        f"Sent message containing Apple spyware warning text on {timestamp}"
+                    )
+                else:
+                    description = (
+                        f"Apple warning about state-sponsored attack received on {timestamp}"
+                    )
+                self.alertstore.high(description, timestamp, message)
 
         if not self.indicators:
             return
@@ -98,7 +144,10 @@ class SMS(IOSExtraction):
         ):
             if ioc_match:
                 self.alertstore.critical(
-                    ioc_match.message, "", result, matched_indicator=ioc_match.ioc
+                    ioc_match.message,
+                    result.get("isodate") or "",
+                    result,
+                    matched_indicator=ioc_match.ioc,
                 )
 
     def collect_url_results(self) -> None:
@@ -121,8 +170,8 @@ class SMS(IOSExtraction):
                 SELECT
                     message.*,
                     handle.id as "phone_number"
-                FROM message, handle
-                WHERE handle.rowid = message.handle_id;
+                FROM message
+                LEFT JOIN handle ON handle.rowid = message.handle_id;
             """
             )
             # Force the query early to catch database issues
@@ -130,20 +179,9 @@ class SMS(IOSExtraction):
         except sqlite3.DatabaseError as exc:
             conn.close()
             if "database disk image is malformed" in str(exc):
-                assert self.file_path is not None
-                self._recover_sqlite_db_if_needed(self.file_path, forced=True)
-                conn = self._open_sqlite_db(self.file_path)
-                cur = conn.cursor()
-                cur.execute(
-                    """
-                    SELECT
-                        message.*,
-                        handle.id as "phone_number"
-                    FROM message, handle
-                    WHERE handle.rowid = message.handle_id;
-                """
-                )
-                items = list(cur)
+                raise DatabaseCorruptedError(
+                    f"SMS database is malformed: {exc}"
+                ) from exc
             elif "no such table" in str(exc):
                 self.log.info(
                     "No SMS tables found in the database, skipping: %s", exc
@@ -155,7 +193,11 @@ class SMS(IOSExtraction):
 
         for item in items:
             message = {}
+            attributed_body = None
             for index, value in enumerate(item):
+                if names[index] == "attributedBody":
+                    attributed_body = value
+
                 # We base64 escape some of the attributes that could contain
                 # binary data.
                 if (
@@ -177,7 +219,11 @@ class SMS(IOSExtraction):
 
             # Sometimes "text" is None instead of empty string.
             if not message.get("text", None):
-                message["text"] = ""
+                # Recent versions of iOS leave the text column of some messages
+                # empty, for example of edited ones.
+                message["text"] = (
+                    _attributed_body_text(attributed_body) if attributed_body else ""
+                )
 
             # Extract links from the SMS message.
             message_links = check_for_links(message.get("text", ""))

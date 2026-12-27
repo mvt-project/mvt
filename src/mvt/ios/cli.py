@@ -527,7 +527,8 @@ def download_iocs():
     from mvt.common.updates import IndicatorsUpdates
 
     ioc_updates = IndicatorsUpdates()
-    ioc_updates.update()
+    if not ioc_updates.update():
+        raise click.exceptions.Exit(1)
 
 
 # ==============================================================================

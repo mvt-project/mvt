@@ -2,12 +2,16 @@
 
 Before proceeding, please note that MVT requires Python 3.11 or newer to run. While it should be available on most operating systems, please make sure of that before proceeding.
 
+!!! warning
+
+    When undertaking an analysis of a device or forensic artifact, we recommend running MVT in a separate virtual machine per-analysis, or using the provided Docker image. The following instructions are for installing MVT directly in a VM.
+
 ## Dependencies on Linux
 
 First install some basic dependencies that will be necessary to build all required tools:
 
 ```bash
-sudo apt install python3 python3-venv python3-pip sqlite3 libusb-1.0-0
+sudo apt install python3 python3-venv python3-pip libusb-1.0-0
 ```
 
 *libusb-1.0-0* is not required if you intend to only use `mvt-ios` and not `mvt-android`.
@@ -37,7 +41,7 @@ Running MVT on macOS requires Xcode and [homebrew](https://brew.sh) to be instal
 In order to install dependencies use:
 
 ```bash
-brew install python3 pipx libusb sqlite3
+brew install python3 pipx libusb
 ```
 
 *libusb* is not required if you intend to only use `mvt-ios` and not `mvt-android`.

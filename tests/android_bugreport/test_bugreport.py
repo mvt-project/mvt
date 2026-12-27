@@ -3,7 +3,9 @@
 # Use of this software is governed by the MVT License 1.1 that can be found at
 #   https://license.mvt.re/1.1/
 
+import logging
 import os
+import shutil
 from pathlib import Path
 
 from mvt.android.modules.bugreport.dumpsys_appops import DumpsysAppops
@@ -118,3 +120,49 @@ class TestBugreportAnalysis:
         assert len(m.results) == 2
         assert m.results[1]["pid"] == 3559
         assert m.results[0]["sources"]["text"]["parsed"] is True
+
+    def _run_tombstones(self, tmp_path, files):
+        folder = tmp_path / "FS/data/tombstones"
+        folder.mkdir(parents=True)
+        for name, artifact in files.items():
+            shutil.copy(os.path.join(get_artifact_folder(), artifact), folder / name)
+        module = Tombstones(target_path=str(tmp_path))
+        module.from_dir(
+            str(tmp_path), [f"FS/data/tombstones/{name}" for name in sorted(files)]
+        )
+        run_module(module)
+        return module
+
+    def test_empty_protobuf_tombstones_are_skipped(self, tmp_path, caplog):
+        samples = "android_data/bugreport_tombstones"
+        with caplog.at_level(logging.ERROR):
+            module = self._run_tombstones(
+                tmp_path,
+                {
+                    "tombstone_00": "android_data/bugreport/FS/data/tombstones/tombstone_00",
+                    "tombstone_00.pb": f"{samples}/tombstone_empty_file.pb",
+                    "tombstone_01.pb": f"{samples}/tombstone_empty_file.pb",
+                },
+            )
+
+        assert "Error parsing tombstone file" not in caplog.text
+        assert len(module.results) == 1
+        assert module.results[0]["crash_id"] == "tombstone_00"
+        assert module.results[0]["sources"]["protobuf"]["error"] == "empty tombstone"
+
+    def test_text_tombstone_time_is_preferred_over_the_file_time(self, tmp_path):
+        text = "android_data/bugreport/FS/data/tombstones/tombstone_00"
+        expected = self._run_tombstones(tmp_path / "text", {"tombstone_00": text})
+        module = self._run_tombstones(
+            tmp_path / "both",
+            {
+                "tombstone_00": text,
+                "tombstone_00.pb": (
+                    "android_data/bugreport_tombstones/tombstone_empty_timestamp.pb"
+                ),
+            },
+        )
+
+        assert len(module.results) == 1
+        assert module.results[0]["sources"]["protobuf"]["parsed"] is True
+        assert module.results[0]["timestamp"] == expected.results[0]["timestamp"]

@@ -38,9 +38,12 @@ class TestMvtCommand:
 
     def test_download_iocs_updates_the_indicators(self, monkeypatch):
         updates = []
-        monkeypatch.setattr(
-            IndicatorsUpdates, "update", lambda self: updates.append(self)
-        )
+
+        def mock_update(self):
+            updates.append(self)
+            return True
+
+        monkeypatch.setattr(IndicatorsUpdates, "update", mock_update)
 
         result = CliRunner().invoke(cli, [*OFFLINE, "download-iocs"])
 

@@ -20,7 +20,6 @@ RUN apt-get update \
   libssl3 \
   libusb-1.0-0 \
   python3 \
-  sqlite3 \
   && rm -rf /var/lib/apt/lists/*
 
 # Install MVT and pymobiledevice3. Native build dependencies are needed on ARM64.

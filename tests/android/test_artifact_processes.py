@@ -37,6 +37,22 @@ class TestProcessesArtifact:
         p.check_indicators()
         assert len(p.alertstore.alerts) == 1
 
+    def test_app_process_with_a_name_matches_its_package(self, indicator_file):
+        p = Processes()
+        p.parse(
+            "USER PID PPID VSZ RSS WCHAN ADDR S NAME\n"
+            "u0_a1 100 1 0 0 0 0 S com.example.spy:push\n"
+            "u0_a2 101 1 0 0 0 0 S com.example.spyglass:push\n"
+        )
+
+        ind = Indicators(log=logging.getLogger())
+        ind.parse_stix2(indicator_file)
+        ind.ioc_collections[0]["app_ids"].append("com.example.spy")
+        p.indicators = ind
+        p.check_indicators()
+
+        assert [alert.event["pid"] for alert in p.alertstore.alerts] == [100]
+
     def test_bugreport_thread_columns(self):
         p = Processes()
         p.parse(

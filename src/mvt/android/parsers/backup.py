@@ -3,6 +3,7 @@
 # Use of this software is governed by the MVT License 1.1 that can be found at
 #   https://license.mvt.re/1.1/
 
+import datetime
 import io
 import json
 import tarfile
@@ -12,9 +13,21 @@ from cryptography.hazmat.primitives import hashes, padding
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
 
-from mvt.common.utils import check_for_links, convert_unix_to_iso
+from mvt.common.utils import (
+    check_for_links,
+    convert_datetime_to_local_iso,
+    convert_unix_to_iso,
+    convert_unix_to_utc_datetime,
+)
 
 PBKDF2_KEY_SIZE = 32
+
+# Telephony.Sms.TYPE and Telephony.Mms.MESSAGE_BOX use the same values for
+# inbox, sent, outbox and failed messages. Only SMS has a queued state (6).
+# "sent" describes the outgoing direction, not successful delivery. Drafts
+# and unknown message types do not establish a sent/received direction.
+MMS_MESSAGE_DIRECTIONS = {"1": "received", "2": "sent", "4": "sent", "5": "sent"}
+SMS_MESSAGE_DIRECTIONS = {**MMS_MESSAGE_DIRECTIONS, "6": "sent"}
 
 
 class AndroidBackupParsingError(Exception):
@@ -222,9 +235,10 @@ def parse_tar_for_sms(data):
     return res
 
 
-def parse_sms_file(data):
+def parse_sms_file(data, device_timezone=datetime.timezone.utc):
     """
     Parse an SMS or MMS file extracted from a backup
+    "isodate" is in the given timezone, "isodate_utc" in UTC
     Returns a list of SMS or MMS entries
     """
     res = []
@@ -232,8 +246,9 @@ def parse_sms_file(data):
     json_data = json.loads(data)
 
     for entry in json_data:
+        is_mms = "mms_body" in entry
         # Adapt MMS format to SMS format.
-        if "mms_body" in entry:
+        if is_mms:
             entry["body"] = entry["mms_body"]
             entry.pop("mms_body")
 
@@ -242,11 +257,25 @@ def parse_sms_file(data):
         if body:
             message_links = check_for_links(entry["body"])
 
-        entry["isodate"] = convert_unix_to_iso(int(entry["date"]) / 1000)
-        entry["direction"] = "sent" if int(entry["date_sent"]) else "received"
+        # The backup writer preserves provider dates: seconds for MMS,
+        # milliseconds for SMS. date_sent is a timestamp, not a direction flag.
+        timestamp = int(entry["date"])
+        seconds = timestamp if is_mms else timestamp / 1000
+        # Empty if the date is out of range.
+        entry["isodate_utc"] = convert_unix_to_iso(seconds)
+        entry["isodate"] = (
+            convert_datetime_to_local_iso(
+                convert_unix_to_utc_datetime(seconds), device_timezone
+            )
+            if entry["isodate_utc"]
+            else ""
+        )
+        directions = MMS_MESSAGE_DIRECTIONS if is_mms else SMS_MESSAGE_DIRECTIONS
+        message_type = entry.get("msg_box" if is_mms else "type")
+        entry["direction"] = directions.get(str(message_type), "unknown")
 
         # Extract links from the body
-        if message_links or entry["body"].strip() == "":
+        if message_links or (body or "").strip() == "":
             entry["links"] = message_links
         res.append(entry)
 

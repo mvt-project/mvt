@@ -76,16 +76,14 @@ class Processes(AndroidArtifact):
             process_name = command.rsplit("/", 1)[-1]
             if not process_name or process_name == "gatekeeperd":
                 continue
-            for checker in (
-                self.indicators.check_app_id,
-                self.indicators.check_process,
-            ):
-                ioc_match = checker(process_name)
-                if ioc_match:
-                    self.alertstore.critical(
-                        ioc_match.message,
-                        "",
-                        result,
-                        matched_indicator=ioc_match.ioc,
-                    )
-                    break
+            # The process of an app is named "package" or "package:process".
+            ioc_match = self.indicators.check_app_id(
+                process_name.split(":", 1)[0]
+            ) or self.indicators.check_process(process_name)
+            if ioc_match:
+                self.alertstore.critical(
+                    ioc_match.message,
+                    "",
+                    result,
+                    matched_indicator=ioc_match.ioc,
+                )

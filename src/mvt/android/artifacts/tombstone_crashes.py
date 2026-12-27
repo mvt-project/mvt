@@ -54,10 +54,12 @@ class TombstoneCrashResult(pydantic.BaseModel):
 
     file_name: str
     file_timestamp: str  # We store the timestamp as a string to avoid timezone issues
+    file_timestamp_utc: Optional[str] = None  # Only set when the offset is known
     build_fingerprint: str
     revision: str
     arch: Optional[str] = None
     timestamp: str  # We store the timestamp as a string to avoid timezone issues
+    timestamp_utc: Optional[str] = None  # Only set when the offset is known
     process_uptime: Optional[int] = None
     command_line: Optional[List[str]] = None
     pid: int
@@ -96,21 +98,23 @@ class TombstoneCrashArtifact(AndroidArtifact):
             return
 
         for result in self.results:
-            ioc_match = self.indicators.check_process(result["process_name"])
+            # process_name is the name of the crashed thread. The process itself
+            # is in binary_path (text) or the first argument of command_line. The
+            # process of an app is named "package" or "package:process".
+            process = result.get("binary_path") or next(
+                iter(result.get("command_line") or []), ""
+            )
+            ioc_match = self.indicators.check_processes(
+                [result["process_name"], process]
+            ) or self.indicators.check_app_id(process.split(":", 1)[0])
             if ioc_match:
                 self.alertstore.critical(
-                    ioc_match.message, "", result, matched_indicator=ioc_match.ioc
+                    ioc_match.message,
+                    result.get("timestamp") or "",
+                    result,
+                    matched_indicator=ioc_match.ioc,
                 )
                 continue
-
-            if result.get("command_line", []):
-                command_name = result["command_line"][0].split("/")[-1]
-                ioc_match = self.indicators.check_process(command_name)
-                if ioc_match:
-                    self.alertstore.critical(
-                        ioc_match.message, "", result, matched_indicator=ioc_match.ioc
-                    )
-                    continue
 
             SUSPICIOUS_UIDS = [
                 0,  # root
@@ -123,7 +127,7 @@ class TombstoneCrashArtifact(AndroidArtifact):
                         f"Potentially suspicious crash in process '{result['process_name']}' "
                         f"running as UID '{result['uid']}' in tombstone '{result['file_name']}' at {result['timestamp']}"
                     ),
-                    "",
+                    result.get("timestamp") or "",
                     result,
                 )
 
@@ -144,11 +148,13 @@ class TombstoneCrashArtifact(AndroidArtifact):
         )
 
         # Add some extra metadata
-        tombstone_dict["timestamp"] = self._parse_timestamp_string(
-            tombstone_pb.timestamp
+        tombstone_dict["timestamp"], tombstone_dict["timestamp_utc"] = (
+            self._parse_timestamp_string(tombstone_pb.timestamp, file_timestamp)
         )
         tombstone_dict["file_name"] = file_name
-        tombstone_dict["file_timestamp"] = convert_datetime_to_iso(file_timestamp)
+        tombstone_dict["file_timestamp"], tombstone_dict["file_timestamp_utc"] = (
+            self._parse_timestamp_string("", file_timestamp)
+        )
         tombstone_dict["process_name"] = self._proccess_name_from_thread(tombstone_dict)
         if isinstance(tombstone_dict.get("selinux_label"), str):
             tombstone_dict["selinux_label"] = tombstone_dict["selinux_label"].rstrip(
@@ -170,9 +176,11 @@ class TombstoneCrashArtifact(AndroidArtifact):
     ) -> dict:
         if not content:
             raise ValueError("empty plaintext tombstone")
+        local_time, utc_time = self._parse_timestamp_string("", file_timestamp)
         tombstone_dict = {
             "file_name": file_name,
-            "file_timestamp": convert_datetime_to_iso(file_timestamp),
+            "file_timestamp": local_time,
+            "file_timestamp_utc": utc_time,
         }
         lines = content.decode("utf-8", errors="replace").splitlines()
         for line_num, line in enumerate(lines, 1):
@@ -227,8 +235,10 @@ class TombstoneCrashArtifact(AndroidArtifact):
             # eg. "Process uptime: 40s"
             tombstone[destination_key] = int(value_clean.rstrip("s"))
         elif destination_key == "command_line":
-            # Wrap in list for consistency with protobuf format (repeated string).
-            tombstone[destination_key] = [value_clean]
+            # Split into a list for consistency with protobuf format (repeated
+            # string). debuggerd joins the arguments with spaces, so an argument
+            # that itself contains a space cannot be recovered.
+            tombstone[destination_key] = value_clean.split()
         else:
             tombstone[destination_key] = value_clean
         return True
@@ -288,13 +298,34 @@ class TombstoneCrashArtifact(AndroidArtifact):
 
     def _load_timestamp_line(self, line: str, tombstone: dict) -> bool:
         timestamp = line.split(":", 1)[1].strip()
-        tombstone["timestamp"] = self._parse_timestamp_string(timestamp)
+        tombstone["timestamp"], tombstone["timestamp_utc"] = (
+            self._parse_timestamp_string(timestamp, None)
+        )
         return True
 
     @staticmethod
-    def _parse_timestamp_string(timestamp: str) -> str:
-        timestamp_parsed = parser.parse(timestamp)
-        return convert_datetime_to_iso(timestamp_parsed)
+    def _parse_timestamp_string(
+        timestamp: str, fallback_timestamp: Optional[datetime.datetime]
+    ) -> tuple[str, Optional[str]]:
+        """Parse timestamp string, using fallback if timestamp is empty.
+
+        Returns the wall clock time, as used in Android timelines, and the UTC
+        time if the offset is known.
+        """
+        # Handle empty or whitespace-only timestamps
+        if not timestamp or not timestamp.strip():
+            if not fallback_timestamp:
+                raise ValueError("Empty timestamp with no fallback provided")
+            timestamp_parsed = fallback_timestamp
+        else:
+            timestamp_parsed = parser.parse(timestamp)
+
+        return (
+            convert_datetime_to_iso(timestamp_parsed.replace(tzinfo=None)),
+            convert_datetime_to_iso(timestamp_parsed)
+            if timestamp_parsed.tzinfo
+            else None,
+        )
 
     @staticmethod
     def _proccess_name_from_thread(tombstone_dict: dict) -> str:

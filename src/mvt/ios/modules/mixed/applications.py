@@ -68,7 +68,7 @@ class Applications(IOSExtraction):
                 if "softwareVersionBundleId" not in result:
                     self.alertstore.medium(
                         "Suspicious application identified without softwareVersionBundleId",
-                        "",
+                        result.get("isodate") or "",
                         result,
                     )
                     continue
@@ -79,7 +79,7 @@ class Applications(IOSExtraction):
                 if ioc_match:
                     self.alertstore.critical(
                         f"Malicious application {result['softwareVersionBundleId']} identified",
-                        "",
+                        result.get("isodate") or "",
                         result,
                         matched_indicator=ioc_match.ioc,
                     )
@@ -91,7 +91,7 @@ class Applications(IOSExtraction):
                 if ioc_match:
                     self.alertstore.critical(
                         f"Malicious application {result['softwareVersionBundleId']} identified",
-                        "",
+                        result.get("isodate") or "",
                         result,
                         matched_indicator=ioc_match.ioc,
                     )
@@ -104,7 +104,7 @@ class Applications(IOSExtraction):
             ):
                 self.alertstore.medium(
                     f"Suspicious app not installed from the App Store or MDM: {result['softwareVersionBundleId']}",
-                    "",
+                    result.get("isodate") or "",
                     result,
                 )
 
@@ -119,7 +119,9 @@ class Applications(IOSExtraction):
                 entry["com.apple.iTunesStore.downloadInfo"]["purchaseDate"],
                 "%Y-%m-%dT%H:%M:%SZ",
             )
-            timestamp_utc = timestamp.astimezone(timezone.utc)
+            # The date is already in UTC, but strptime() returns it without a
+            # timezone and astimezone() would treat it as local time.
+            timestamp_utc = timestamp.replace(tzinfo=timezone.utc)
             entry["isodate"] = convert_datetime_to_iso(timestamp_utc)
 
     def _parse_itunes_metadata(self, plist_path: str) -> None:
@@ -135,16 +137,28 @@ class Applications(IOSExtraction):
 
     def _parse_info_plist(self, plist_path: str) -> None:
         """
-        Parse Info.plist file from backup
+        Parse app inventory and available iTunes metadata from backup Info.plist.
+
+        has_itunes_metadata records metadata availability, not installation method.
         """
         with open(plist_path, "rb") as f:
             data = plistlib.load(f)
 
-        for app in data.get("Applications", {}):
-            app_data = data["Applications"][app]
+        applications = data.get("Applications", {})
+        # The inventory can include apps without an Applications entry or
+        # iTunes metadata. Preserve their bundle IDs for inventory and IOC checks.
+        app_ids = dict.fromkeys(
+            [*applications, *data.get("Installed Applications", [])]
+        )
+        for app in app_ids:
+            app_data = applications.get(app, {})
             entry = {"name": app}
-            metadata = plistlib.loads(app_data["iTunesMetadata"])
-            entry.update(metadata)
+            metadata = app_data.get("iTunesMetadata")
+            if metadata is not None:
+                entry.update(plistlib.loads(metadata))
+
+            entry.setdefault("softwareVersionBundleId", app)
+            entry["has_itunes_metadata"] = metadata is not None
 
             self._parse_itunes_timestamp(entry)
 

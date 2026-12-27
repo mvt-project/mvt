@@ -8,7 +8,6 @@ import logging
 import os
 import shutil
 import sqlite3
-import subprocess
 import tempfile
 from pathlib import Path
 from typing import Iterator, Optional, Union
@@ -59,75 +58,17 @@ class IOSExtraction(MVTModule):
 
         self.is_backup = False
         self.is_fs_dump = False
-        self._recovered_sqlite_paths: dict[str, str] = {}
-        self._sqlite_temp_directories: list[tempfile.TemporaryDirectory] = []
-
-    def _recover_sqlite_db_if_needed(
-        self, file_path: str, forced: bool = False
-    ) -> None:
-        """Tries to recover a malformed database by running a .clone command.
-
-        :param file_path: Path to the malformed database file.
-
-        """
-        if not forced:
-            conn = self._open_sqlite_db(file_path)
-            cur = conn.cursor()
-
-            recover = False
-            try:
-                cur.execute("SELECT name FROM sqlite_master WHERE type='table';")
-            except sqlite3.DatabaseError as exc:
-                if "database disk image is malformed" in str(exc):
-                    recover = True
-            finally:
-                conn.close()
-
-            if not recover:
-                return
-
-        self.log.info(
-            "Database at path %s is malformed. Trying to recover...", file_path
-        )
-
-        if not shutil.which("sqlite3"):
-            raise DatabaseCorruptedError(
-                "failed to recover without sqlite3 binary: please install sqlite3!"
-            )
-        temporary_directory = tempfile.TemporaryDirectory(prefix="mvt_sqlite_recover_")
-        temporary_path = Path(temporary_directory.name)
-        source_path = temporary_path / "source.db"
-        recovered_path = temporary_path / "recovered.db"
-        shutil.copy2(file_path, source_path)
-        for suffix in ("-wal", "-shm"):
-            sidecar = Path(file_path + suffix)
-            if sidecar.is_file():
-                shutil.copy2(sidecar, Path(str(source_path) + suffix))
-
-        ret = subprocess.call(
-            ["sqlite3", str(source_path), f'.clone "{recovered_path}"'],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-        )
-        if ret != 0:
-            temporary_directory.cleanup()
-            raise DatabaseCorruptedError("failed to recover database")
-
-        self._sqlite_temp_directories.append(temporary_directory)
-        self._recovered_sqlite_paths[file_path] = str(recovered_path)
-        self.log.info("Database at path %s recovered successfully!", file_path)
 
     def _open_sqlite_db(self, file_path: str) -> sqlite3.Connection:
-        database_path = self._recovered_sqlite_paths.get(file_path, file_path)
-        if not os.path.isfile(database_path + "-wal"):
-            uri = Path(database_path).resolve().as_uri() + "?mode=ro&immutable=1"
+        if not os.path.isfile(file_path + "-wal"):
+            uri = Path(file_path).resolve().as_uri() + "?mode=ro&immutable=1"
             return sqlite3.connect(uri, uri=True)
 
         temporary_directory = tempfile.TemporaryDirectory(prefix="mvt_sqlite_")
-        temporary_path = Path(temporary_directory.name) / Path(database_path).name
-        shutil.copy2(database_path, temporary_path)
+        temporary_path = Path(temporary_directory.name) / Path(file_path).name
+        shutil.copy2(file_path, temporary_path)
         for suffix in ("-wal", "-shm"):
-            sidecar = Path(database_path + suffix)
+            sidecar = Path(file_path + suffix)
             if sidecar.is_file():
                 shutil.copy2(sidecar, Path(str(temporary_path) + suffix))
 
@@ -317,6 +258,3 @@ class IOSExtraction(MVTModule):
             self.file_path = file_path  # type: str
         else:
             raise DatabaseNotFoundError("unable to find the module's database file")
-
-        assert self.file_path is not None
-        self._recover_sqlite_db_if_needed(self.file_path)

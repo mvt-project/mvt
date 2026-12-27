@@ -17,5 +17,6 @@ class Settings(SettingsArtifact, BugReportModule):
         section = self.extract_dumpsys_section(
             data.decode("utf-8", errors="replace"), "DUMP OF SERVICE settings:"
         )
+        self._warn_if_dump_timed_out(section)
         self.parse(section)
         self.log.info("Identified %d Android settings", len(self.results))

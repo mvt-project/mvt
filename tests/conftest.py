@@ -4,10 +4,12 @@
 #   https://license.mvt.re/1.1/
 
 import atexit
+import io
 import logging
 import os
 import shutil
 import tempfile
+import time
 
 import pytest
 
@@ -71,6 +73,33 @@ def indicators_factory(indicator_file):
         return ind
 
     return f
+
+
+@pytest.fixture()
+def set_timezone(monkeypatch):
+    """Change the local timezone of the computer running MVT.
+
+    Use POSIX names such as "CET-1", which don't depend on the system's
+    timezone database.
+    """
+    if not hasattr(time, "tzset"):
+        pytest.skip("The local timezone can't be changed on this platform")
+
+    def f(name):
+        monkeypatch.setenv("TZ", name)
+        time.tzset()
+
+    yield f
+    monkeypatch.undo()
+    time.tzset()
+
+
+@pytest.fixture()
+def windows_encoding(monkeypatch):
+    """Use the default encoding of a Western Windows when a caller names none."""
+    monkeypatch.setattr(
+        io, "text_encoding", lambda encoding, stacklevel=2: encoding or "cp1252"
+    )
 
 
 @pytest.fixture()
