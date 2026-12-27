@@ -67,7 +67,7 @@ class TombstoneCrashResult(pydantic.BaseModel):
     process_name: Optional[str] = None
     binary_path: Optional[str] = None
     selinux_label: Optional[str] = None
-    uid: int
+    uid: Optional[int] = None  # Not printed before Android 10
     signal_info: SignalInfo
     cause: Optional[str] = None
     causes: Optional[List[dict]] = None
@@ -83,12 +83,13 @@ class TombstoneCrashArtifact(AndroidArtifact):
     """
 
     def serialize(self, record: ModuleAtomicResult) -> ModuleSerializedResult:
+        uid = "unknown" if record["uid"] is None else record["uid"]
         return {
             "timestamp": record["timestamp"],
             "module": self.__class__.__name__,
             "event": "Tombstone",
             "data": (
-                f"Crash in '{record['process_name']}' process running as UID '{record['uid']}' in file '{record['file_name']}' "
+                f"Crash in '{record['process_name']}' process running as UID '{uid}' in file '{record['file_name']}' "
                 f"Crash type '{record['signal_info']['name']}' with code '{record['signal_info']['code_name']}'"
             ),
         }
@@ -194,6 +195,11 @@ class TombstoneCrashArtifact(AndroidArtifact):
                         break
             except Exception as e:
                 raise ValueError(f"Error parsing line {line_num}: {str(e)}")
+
+        # Android 9 and older do not print the time of the crash. The file is
+        # written when the process crashes, so use its time instead.
+        tombstone_dict.setdefault("timestamp", local_time)
+        tombstone_dict.setdefault("timestamp_utc", utc_time)
 
         # Validate the tombstone and add it to the results
         tombstone = TombstoneCrashResult.model_validate(tombstone_dict)
