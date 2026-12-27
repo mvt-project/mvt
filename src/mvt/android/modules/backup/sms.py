@@ -9,7 +9,7 @@ from typing import Optional
 from mvt.android.modules.backup.base import BackupModule
 from mvt.android.parsers.backup import parse_sms_file
 from mvt.common.module_types import ModuleResults
-from mvt.common.utils import check_for_links
+from mvt.common.utils import check_for_links, get_zoneinfo_or_utc
 
 
 class SMS(BackupModule):
@@ -65,16 +65,20 @@ class SMS(BackupModule):
                 self.add_url_result(url, message.get("isodate"), "sms")
 
     def run(self) -> None:
+        device_timezone = get_zoneinfo_or_utc(
+            self.module_options.get("device_timezone"), self.log
+        )
+
         sms_path = "apps/com.android.providers.telephony/d_f/*_sms_backup"
         for file in self._get_files_by_pattern(sms_path):
             self.log.debug("Processing SMS backup file at %s", file)
             data = self._get_file_content(file)
-            self.results.extend(parse_sms_file(data))
+            self.results.extend(parse_sms_file(data, device_timezone))
 
         mms_path = "apps/com.android.providers.telephony/d_f/*_mms_backup"
         for file in self._get_files_by_pattern(mms_path):
             self.log.debug("Processing MMS backup file at %s", file)
             data = self._get_file_content(file)
-            self.results.extend(parse_sms_file(data))
+            self.results.extend(parse_sms_file(data, device_timezone))
 
         self.log.info("Extracted a total of %d SMS & MMS messages", len(self.results))

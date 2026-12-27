@@ -8,7 +8,7 @@ import logging
 import os
 import re
 from pathlib import Path
-from typing import List, Optional
+from typing import List, Optional, Union
 from zipfile import ZipFile
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -17,6 +17,13 @@ from mvt.common.module import ModuleResults, MVTModule
 # `------ 0.101s was the duration of 'SOME SECTION' ------`, printed when that
 # section finishes and not necessarily between two sections.
 SECTION_DURATION = re.compile(r"^-{3,}\s*[0-9.]+s was the duration of", re.IGNORECASE)
+
+# `*** SERVICE 'package' DUMP TIMEOUT (10000ms) EXPIRED ***`, printed inside the
+# section of a service that did not finish its dump in time.
+SERVICE_DUMP_TIMEOUT = re.compile(
+    r"^\*\*\* SERVICE '([^'\n]+)' DUMP TIMEOUT \((\d+)ms\) EXPIRED \*\*\*",
+    re.MULTILINE,
+)
 
 # The members a bug report archive can be entered through, in the order
 # _get_dumpstate_file() tries them. An archive carrying none of them is not a
@@ -118,6 +125,25 @@ class BugReportModule(MVTModule):
             return self._get_file_content(dumpsys_files[0])
 
         return None
+
+    def _warn_if_dump_timed_out(self, section: Union[str, bytes]) -> None:
+        """Warn when the device gave up on dumping the service of this section.
+
+        The section is then empty or cut short, and without this the module
+        would report that as if the device had nothing more to show.
+        """
+        if isinstance(section, bytes):
+            section = section.decode("utf-8", errors="replace")
+
+        timeout = SERVICE_DUMP_TIMEOUT.search(section)
+        if timeout:
+            self.log.warning(
+                'The dump of the service "%s" timed out on the device after %s ms, '
+                "so the results of this module are missing or incomplete. Consider "
+                "collecting a new bug report.",
+                timeout.group(1),
+                timeout.group(2),
+            )
 
     @staticmethod
     def extract_command_section(content: str, heading: str) -> str:

@@ -6,18 +6,24 @@
 import json
 import logging
 import os
-from datetime import datetime
+from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
+
+import pytest
 
 from mvt.common.log import MVTLogHandler
 from mvt.common.utils import (
     CustomJSONEncoder,
+    check_for_links,
     convert_chrometime_to_datetime,
     convert_datetime_to_iso,
+    convert_datetime_to_local_iso,
     convert_mactime_to_iso,
     convert_unix_to_iso,
     convert_unix_to_utc_datetime,
     generate_hashes_from_path,
     get_sha256_from_file_path,
+    get_zoneinfo_or_utc,
     init_logging,
     set_verbose_logging,
 )
@@ -57,6 +63,36 @@ class TestDateConversions:
         assert converted.month == 7
         assert converted.day == 18
 
+    def test_convert_datetime_to_local_iso(self):
+        converted = convert_unix_to_utc_datetime(TEST_DATE_EPOCH)
+        assert (
+            convert_datetime_to_local_iso(converted, ZoneInfo("Europe/Paris"))
+            == "2021-07-18 02:00:00.000000"
+        )
+
+    def test_convert_datetime_at_the_limit_to_local_iso(self):
+        latest = datetime.max.replace(tzinfo=timezone.utc)
+        assert (
+            convert_datetime_to_local_iso(latest, ZoneInfo("Asia/Tokyo"))
+            == "9999-12-31 23:59:59.999999"
+        )
+
+    @pytest.mark.parametrize(
+        "name, expected, warnings",
+        [
+            ("Europe/Paris", ZoneInfo("Europe/Paris"), 0),
+            (None, timezone.utc, 0),
+            ("", timezone.utc, 0),
+            ("Mars/Olympus_Mons", timezone.utc, 1),
+            ("../Paris", timezone.utc, 1),
+            ("Europe", timezone.utc, 1),
+        ],
+        ids=["known", "missing", "empty", "unknown", "malformed", "directory"],
+    )
+    def test_get_zoneinfo_or_utc(self, caplog, name, expected, warnings):
+        assert get_zoneinfo_or_utc(name, logging.getLogger("test")) == expected
+        assert caplog.text.count("Unknown device timezone") == warnings
+
     def test_convert_datetime_to_iso(self):
         converted = convert_unix_to_utc_datetime(TEST_DATE_EPOCH)
         assert convert_datetime_to_iso(converted) == TEST_DATE_ISO
@@ -68,6 +104,64 @@ class TestDateConversions:
             )
             == "2024-09-30 09:21:20.000000"
         )
+
+
+URL = "https://evil.com/a"
+
+
+class TestCheckForLinks:
+    @pytest.mark.parametrize(
+        "text",
+        [
+            URL,
+            f"See ({URL}).",
+            f"Go to {URL}.",
+            f"Go to {URL}, now",
+            f"Look at {URL}!!!",
+            f"Is it {URL}?",
+            f"This is {URL}: open it",
+            f"Wait for {URL}\u2026",
+            f"\u201c{URL}\u201d",
+            f"\u201e{URL}\u201c.",
+            f"\u2018{URL}\u2019",
+            f"\u00ab{URL}\u00bb",
+            f"'{URL}', see you there",
+            f"<{URL}>",
+            f"[Click here]({URL}).",
+            f'<a href="{URL}">Click here</a>',
+            f'{{"url":"{URL}"}}',
+            f'{{"url":"{URL}","method":"GET"}}',
+            f'{{\\"url\\":\\"{URL}\\"}}',
+            f"{{'url': ['{URL}']}}",
+        ],
+    )
+    def test_text_around_url(self, text):
+        assert check_for_links(text) == [URL]
+
+    @pytest.mark.parametrize(
+        "url",
+        [
+            f"{URL}_(1)",
+            "http://[2001:db8::1]",
+            f"{URL}?a=1&b[]=2#c",
+            f"{URL}/?q=what?&t=1:2!3",
+            f"{URL}/",
+            "HTTPS://EVIL.COM/A",
+        ],
+    )
+    def test_url_is_unchanged(self, url):
+        assert check_for_links(url) == [url]
+        assert check_for_links(f"({url}).") == [url]
+
+    @pytest.mark.parametrize(
+        "text", [f'["{URL}/1","{URL}/2"]', f"{URL}/1\n{URL}/2.", f"<{URL}/1><{URL}/2>"]
+    )
+    def test_multiple_urls(self, text):
+        assert check_for_links(text) == [f"{URL}/1", f"{URL}/2"]
+
+    @pytest.mark.parametrize("text", ["", "evil.com/a", "https://", "https://..."])
+    def test_no_url(self, text):
+        assert check_for_links(text) == []
 
 
 class TestHashes:

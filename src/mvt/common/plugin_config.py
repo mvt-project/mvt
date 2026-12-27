@@ -11,7 +11,6 @@ import tempfile
 from typing import Any, ClassVar, Dict, List, Tuple, Type, TypeVar
 
 import yaml
-from appdirs import user_config_dir, user_data_dir
 from pydantic import ValidationError
 from pydantic_settings import (
     BaseSettings,
@@ -20,6 +19,8 @@ from pydantic_settings import (
     SettingsConfigDict,
     YamlConfigSettingsSource,
 )
+
+from .folders import user_config_dir, user_data_dir
 
 PLUGIN_CONFIG_FOLDER_NAME = "plugins"
 # Not "plugins": on macOS the configuration and data folders are the same

@@ -113,7 +113,7 @@ class Command:
 
         logger = logging.getLogger("mvt")
         file_handler = logging.FileHandler(
-            os.path.join(self.results_path, "command.log")
+            os.path.join(self.results_path, "command.log"), encoding="utf-8"
         )
         formatter = logging.Formatter(
             "%(asctime)s - %(name)s - %(levelname)s - %(message)s"

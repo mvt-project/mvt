@@ -45,6 +45,7 @@ class DumpsysAppops(DumpsysAppopsArtifact, BugReportModule):
         section = self.extract_dumpsys_section(
             content.decode("utf-8", errors="replace"), "DUMP OF SERVICE appops:"
         )
+        self._warn_if_dump_timed_out(section)
         self.parse(section)
 
         self.log.info(

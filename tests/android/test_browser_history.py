@@ -3,24 +3,32 @@
 # Use of this software is governed by the MVT License 1.1 that can be found at
 #   https://license.mvt.re/1.1/
 
+import csv
 import json
 import sqlite3
 import zipfile
 from pathlib import Path
 
 import pytest
+from click.testing import CliRunner
 
 from mvt.android.modules.androidqf.browser_history import (
     BrowserHistory as AndroidQFBrowserHistory,
 )
 from mvt.android.modules.fs.browser_history import BrowserHistory as FSBrowserHistory
+from mvt.android.cli import check_fs
+from mvt.android.cmd_check_androidqf import CmdAndroidCheckAndroidQF
 from mvt.android.cmd_check_fs import CmdAndroidCheckFS
 
 CHROME_TIME = 13_348_540_800_000_000
+# 17:00 UTC on 18 June 2025, 19:00 in Paris.
+SUMMER_CHROME_TIME = 13_394_739_600_000_000
 URL = "https://example.org/path"
 
 
-def create_history_database(path: Path, *, url: str = URL) -> None:
+def create_history_database(
+    path: Path, *, url: str = URL, visit_time: int = CHROME_TIME
+) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with sqlite3.connect(path) as connection:
         connection.executescript(
@@ -44,7 +52,7 @@ def create_history_database(path: Path, *, url: str = URL) -> None:
         connection.execute("INSERT INTO urls VALUES (1, ?, 'Example', 1, 0)", (url,))
         connection.execute(
             "INSERT INTO visits VALUES (7, 1, ?, 0, 805306368)",
-            (CHROME_TIME,),
+            (visit_time,),
         )
 
 
@@ -115,9 +123,7 @@ def test_androidqf_zip_paths_preserve_wal_visits(tmp_path, prefix, separator):
     connection = sqlite3.connect(database)
     connection.execute("PRAGMA journal_mode=WAL")
     connection.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-    connection.execute(
-        "INSERT INTO urls VALUES (2, ?, 'WAL', 1, 0)", (URL + "/wal",)
-    )
+    connection.execute("INSERT INTO urls VALUES (2, ?, 'WAL', 1, 0)", (URL + "/wal",))
     connection.execute(
         "INSERT INTO visits VALUES (8, 2, ?, 0, 805306368)", (CHROME_TIME,)
     )
@@ -272,3 +278,89 @@ def test_browser_history_alert_uses_the_visit_time(tmp_path, indicators_factory)
 
     assert len(module.alertstore.alerts) == 1
     assert module.alertstore.alerts[0].event_time == "2024-01-01 00:00:00.000000"
+
+
+@pytest.mark.parametrize(
+    "getprop, expected",
+    [
+        (b"[persist.sys.timezone]: [Europe/Paris]\n", "2025-06-18 19:00:00.000000"),
+        (b"[persist.sys.timezone]: [Mars/Olympus_Mons]\n", None),
+        (b"[persist.sys.timezone]: [../Paris]\n", None),
+        (b"[persist.sys.timezone]: [\xff]\n", None),
+        (b"[ro.product.model]: [Pixel]\n", None),
+        (None, None),
+    ],
+    ids=["known", "unknown", "malformed", "not_utf8", "missing", "no_getprop"],
+)
+def test_androidqf_browser_history_device_timezone(tmp_path, getprop, expected):
+    acquisition = tmp_path / "acquisition"
+    archive_path = "browser_history/com.android.chrome/Default/History"
+    create_history_database(acquisition / archive_path, visit_time=SUMMER_CHROME_TIME)
+    (acquisition / "browser_history" / "manifest.json").write_text(
+        json.dumps(manifest([("com.android.chrome", archive_path)]))
+    )
+    if getprop is not None:
+        (acquisition / "getprop.txt").write_bytes(getprop)
+    results_path = tmp_path / "results"
+
+    CmdAndroidCheckAndroidQF(
+        target_path=str(acquisition),
+        results_path=str(results_path),
+        module_name="BrowserHistory",
+        disable_version_check=True,
+        disable_indicator_check=True,
+    ).run()
+
+    utc = "2025-06-18 17:00:00.000000"
+    (record,) = json.loads((results_path / "browser_history.json").read_text())
+    assert record["isodate"] == (expected or utc)
+    assert record["isodate_utc"] == utc
+    with open(results_path / "timeline.csv", newline="") as handle:
+        (row,) = csv.DictReader(handle)
+    assert row["Device Local Timestamp"] == (expected or utc)
+
+
+@pytest.mark.parametrize(
+    "arguments, expected, warning",
+    [
+        (["--timezone", "Europe/Paris"], "2025-06-18 19:00:00.000000", None),
+        (
+            ["--timezone", "../Paris"],
+            "2025-06-18 17:00:00.000000",
+            "Unknown device timezone",
+        ),
+        ([], "2025-06-18 17:00:00.000000", "Pass --timezone"),
+    ],
+    ids=["known", "malformed", "missing"],
+)
+def test_check_fs_timezone_option(tmp_path, caplog, arguments, expected, warning):
+    database_path = tmp_path / "dump" / "History"
+    create_history_database(database_path, visit_time=SUMMER_CHROME_TIME)
+    results_path = tmp_path / "results"
+
+    result = CliRunner().invoke(
+        check_fs, [*arguments, "-o", str(results_path), str(database_path)]
+    )
+
+    assert result.exit_code == 0
+    (record,) = json.loads((results_path / "browser_history.json").read_text())
+    assert record["isodate"] == expected
+    assert record["isodate_utc"] == "2025-06-18 17:00:00.000000"
+    if warning:
+        assert warning in caplog.text
+    else:
+        assert "device timezone" not in caplog.text
+
+
+def test_browser_history_visit_out_of_range(tmp_path):
+    database_path = tmp_path / "History"
+    create_history_database(database_path, visit_time=2**62)
+    module = FSBrowserHistory(
+        target_path=str(database_path),
+        module_options={"device_timezone": "Europe/Paris"},
+    )
+
+    module.run()
+
+    assert module.results[0]["isodate"] == ""
+    assert module.results[0]["isodate_utc"] == ""

@@ -187,3 +187,44 @@ class TestAccessibilityServiceState:
         assert [
             (record["user_id"], record["unnamed_service_count"]) for record in unlisted
         ] == [(10, 1)]
+
+    def test_a_section_does_not_continue_into_the_next_user(self):
+        # The last line of the section also closes it, so no line has a single "}".
+        artifact = DumpsysAccessibilityArtifact()
+        artifact.parse(
+            """\
+User state[
+     attributes:{id=0, installedServiceCount=2}
+     Crashed services:{{com.example.app/.First},
+          {com.example.app/.Second}}
+User state[
+     attributes:{id=10, installedServiceCount=1}
+     shortcut key:{com.other.app/.Helper}
+"""
+        )
+        assert [
+            (record["user_id"], record["component"], record["unnamed_service_count"])
+            for record in artifact.results
+        ] == [
+            (0, "com.example.app/.First", None),
+            (0, "com.example.app/.Second", None),
+            (10, None, 1),
+        ]
+
+    def test_window_titles_after_the_last_section_are_not_services(self):
+        artifact = DumpsysAccessibilityArtifact()
+        artifact.parse(
+            """\
+User state[
+     attributes:{id=0, installedServiceCount=1}
+     Enabled services:{}
+     Crashed services:{}
+
+Window attributes:[{1=AccessibilityWindowAttributes{mAccessibilityWindowTitle=\
+com.android.settings/com.android.settings.SubSettings}}]
+"""
+        )
+        assert [
+            (record["component"], record["unnamed_service_count"])
+            for record in artifact.results
+        ] == [(None, 1)]
