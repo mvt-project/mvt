@@ -84,6 +84,13 @@ class TombstoneCrashArtifact(AndroidArtifact):
     This parser can parse both text and protobuf tombstone crash files.
     """
 
+    @staticmethod
+    def _time_note(record: ModuleAtomicResult) -> str:
+        # The time of a file can be the time the bugreport was unpacked.
+        if record.get("timestamp_source") == "file":
+            return " (time taken from file)"
+        return ""
+
     def serialize(self, record: ModuleAtomicResult) -> ModuleSerializedResult:
         uid = "unknown" if record["uid"] is None else record["uid"]
         return {
@@ -93,6 +100,7 @@ class TombstoneCrashArtifact(AndroidArtifact):
             "data": (
                 f"Crash in '{record['process_name']}' process running as UID '{uid}' in file '{record['file_name']}' "
                 f"Crash type '{record['signal_info']['name']}' with code '{record['signal_info']['code_name']}'"
+                f"{self._time_note(record)}"
             ),
         }
 
@@ -129,6 +137,7 @@ class TombstoneCrashArtifact(AndroidArtifact):
                     (
                         f"Potentially suspicious crash in process '{result['process_name']}' "
                         f"running as UID '{result['uid']}' in tombstone '{result['file_name']}' at {result['timestamp']}"
+                        f"{self._time_note(result)}"
                     ),
                     result.get("timestamp") or "",
                     result,
@@ -312,6 +321,9 @@ class TombstoneCrashArtifact(AndroidArtifact):
 
     def _load_timestamp_line(self, line: str, tombstone: dict) -> bool:
         timestamp = line.split(":", 1)[1].strip()
+        if not timestamp:
+            # Android prints the line even if it could not get the time.
+            return True
         tombstone["timestamp"], tombstone["timestamp_utc"] = (
             self._parse_timestamp_string(timestamp, None)
         )

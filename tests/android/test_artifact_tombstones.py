@@ -228,6 +228,46 @@ class TestTombstoneCrashArtifact:
         event = tombstone_artifact.serialize(result)
         assert event["timestamp"] == "2019-08-01 09:15:30.000000"
         assert "running as UID 'unknown'" in event["data"]
+        assert event["data"].endswith("(time taken from file)")
+
+    @pytest.mark.parametrize("line", ["Timestamp:", "Timestamp: "])
+    def test_text_tombstone_with_empty_timestamp(self, line):
+        tombstone_artifact = TombstoneCrashArtifact()
+        tombstone_artifact.parse(
+            "tombstone_00",
+            datetime.datetime(2019, 8, 1, 9, 15, 30),
+            f"{line}\n{self.ANDROID_9_TOMBSTONE}".encode(),
+        )
+
+        result = tombstone_artifact.results[0]
+        assert result["timestamp"] == "2019-08-01 09:15:30.000000"
+        assert result["timestamp_source"] == "file"
+        assert result["pid"] == 9850
+
+    @pytest.mark.parametrize(
+        ("line", "time"),
+        [
+            ("Timestamp: 2021-09-29 17:43:49+0200", "2021-09-29 17:43:49.000000"),
+            ("Timestamp:", "2019-08-01 09:15:30.000000 (time taken from file)"),
+        ],
+    )
+    def test_alert_says_when_the_time_is_taken_from_the_file(
+        self, indicators_factory, line, time
+    ):
+        tombstone_artifact = TombstoneCrashArtifact()
+        tombstone_artifact.parse(
+            "tombstone_00",
+            datetime.datetime(2019, 8, 1, 9, 15, 30),
+            f"{line}\nuid: 0\n{self.ANDROID_9_TOMBSTONE}".encode(),
+        )
+        tombstone_artifact.indicators = indicators_factory()
+
+        tombstone_artifact.check_indicators()
+
+        (alert,) = tombstone_artifact.alertstore.alerts
+        assert alert.message.endswith(f"in tombstone 'tombstone_00' at {time}")
+        event = tombstone_artifact.serialize(tombstone_artifact.results[0])
+        assert ("time taken from file" in event["data"]) is ("file" in time)
 
     def test_check_text_tombstone_without_timestamp_and_uid(self, indicator_file):
         tombstone_artifact = TombstoneCrashArtifact()
