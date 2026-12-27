@@ -393,19 +393,29 @@ class InteractionC(IOSExtraction):
         if not self.indicators:
             return
 
-        for result in self.results:
-            for party in ("sender", "recipient"):
+        # The query returns a row for each recipient and attachment of an
+        # interaction, so alert once for each interaction and indicator.
+        alerted = set()
+        for index, result in enumerate(self.results):
+            interaction = result.get("table_id") or ("row", index)
+            # The domain identifier is the chat peer if there is no recipient.
+            for party in ("sender", "recipient", "domain"):
                 ioc_match = self.indicators.check_email(
                     result.get(f"{party}_identifier") or ""
                 )
-                if ioc_match:
-                    self.alertstore.critical(
-                        ioc_match.message,
-                        result.get("start_date") or "",
-                        result,
-                        matched_indicator=ioc_match.ioc,
-                    )
-                    break
+                if not ioc_match or (interaction, ioc_match.ioc.value) in alerted:
+                    continue
+
+                alerted.add((interaction, ioc_match.ioc.value))
+                message = ioc_match.message
+                if result.get("direction") in ("INCOMING", "OUTGOING"):
+                    message += f" ({result['direction'].lower()} interaction)"
+                self.alertstore.critical(
+                    message,
+                    result.get("start_date") or "",
+                    result,
+                    matched_indicator=ioc_match.ioc,
+                )
 
     def _serialize_creation_date(
         self, record: ModuleAtomicResult, data: str

@@ -47,20 +47,28 @@ def test_calls_reads_optional_call_flags(tmp_path, has_flags):
     assert record["answered"] == (0 if has_flags else None)
 
 
-def test_detection_of_facetime_address(tmp_path, indicators_factory):
+@pytest.mark.parametrize(
+    "originated, note",
+    [(0, " (incoming call)"), (1, " (outgoing call)"), (None, "")],
+)
+def test_detection_of_facetime_address(tmp_path, indicators_factory, originated, note):
     db_path = tmp_path / "CallHistory.storedata"
     conn = sqlite3.connect(db_path)
     conn.execute(
         """
         CREATE TABLE ZCALLRECORD (
             ZDATE REAL, ZDURATION REAL, ZLOCATION TEXT, ZADDRESS BLOB,
-            ZSERVICE_PROVIDER TEXT
+            ZSERVICE_PROVIDER TEXT, ZORIGINATED INTEGER
         )
         """
     )
     conn.executemany(
-        "INSERT INTO ZCALLRECORD VALUES (?, 0, NULL, ?, 'com.apple.FaceTime')",
-        [(1, None), (700000000, b"attacker@example.com"), (700000001, b"+491234")],
+        "INSERT INTO ZCALLRECORD VALUES (?, 0, NULL, ?, 'com.apple.FaceTime', ?)",
+        [
+            (1, None, originated),
+            (700000000, b"attacker@example.com", originated),
+            (700000001, b"+491234", originated),
+        ],
     )
     conn.commit()
     conn.close()
@@ -73,4 +81,5 @@ def test_detection_of_facetime_address(tmp_path, indicators_factory):
     (alert,) = module.alertstore.alerts
     assert alert.level == AlertLevel.CRITICAL
     assert alert.matched_indicator.value == "attacker@example.com"
+    assert alert.message.endswith(f'"TestMalware"{note}')
     assert alert.event_time == module.results[1]["isodate"]

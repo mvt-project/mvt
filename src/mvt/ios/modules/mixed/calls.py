@@ -55,8 +55,12 @@ class Calls(IOSExtraction):
             # FaceTime accounts can be email addresses.
             ioc_match = self.indicators.check_email(result.get("number") or "")
             if ioc_match:
+                message = ioc_match.message
+                if result.get("originated") is not None:
+                    direction = "outgoing" if result["originated"] else "incoming"
+                    message += f" ({direction} call)"
                 self.alertstore.critical(
-                    ioc_match.message,
+                    message,
                     result.get("isodate") or "",
                     result,
                     matched_indicator=ioc_match.ioc,

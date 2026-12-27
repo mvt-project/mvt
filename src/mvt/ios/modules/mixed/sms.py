@@ -135,8 +135,11 @@ class SMS(IOSExtraction):
             # iMessage accounts can be email addresses.
             ioc_match = self.indicators.check_email(result.get("phone_number") or "")
             if ioc_match:
+                message = ioc_match.message
+                if result.get("direction"):
+                    message += f" ({result['direction']} message)"
                 self.alertstore.critical(
-                    ioc_match.message,
+                    message,
                     result.get("isodate") or "",
                     result,
                     matched_indicator=ioc_match.ioc,
