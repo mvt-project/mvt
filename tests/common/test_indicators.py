@@ -59,7 +59,16 @@ class TestIndicators:
         assert ind.ioc_collections[0]["urls"] == ["https://example.com/O'Brien?id=1"]
         assert ind.ioc_collections[0]["file_paths"] == [r"C:\Users\O'Brien"]
 
-    def test_parse_stix2_skips_malformed_indicator_pattern(self, tmp_path, caplog):
+    @pytest.mark.parametrize(
+        "pattern",
+        [
+            "not a STIX pattern",
+            r"[domain-name:value='example.org\']",
+            "[domain-name:value='" + "\\\\" * 5000,
+        ],
+        ids=["unsupported", "escaped-closing-quote", "unterminated-backslashes"],
+    )
+    def test_parse_stix2_skips_malformed_indicator_pattern(self, tmp_path, caplog, pattern):
         stix_file = tmp_path / "malformed.stix2"
         stix_file.write_text(
             json.dumps(
@@ -68,7 +77,7 @@ class TestIndicators:
                         {
                             "type": "indicator",
                             "id": "indicator--malformed",
-                            "pattern": "not a STIX pattern",
+                            "pattern": pattern,
                         },
                         {
                             "type": "indicator",

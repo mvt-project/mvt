@@ -28,7 +28,7 @@ logger = logging.getLogger(__name__)
 
 URL_CHECK_MAX_WORKERS = 20
 STIX_EQUALITY_PATTERN = re.compile(
-    r"^\[\s*(?P<key>[^=\s]+)\s*=\s*'(?P<value>(?:\\.|[^'])*)'\s*\]$"
+    r"^\[\s*(?P<key>[^=\s]+)\s*=\s*'(?P<value>(?:\\.|[^'\\])*)'\s*\]$"
 )
 
 
