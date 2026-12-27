@@ -7,6 +7,8 @@ import json
 import logging
 import os
 import shutil
+import subprocess
+import sys
 import threading
 
 import pytest
@@ -68,7 +70,7 @@ class TestIndicators:
         ],
         ids=["unsupported", "escaped-closing-quote", "unterminated-backslashes"],
     )
-    def test_parse_stix2_skips_malformed_indicator_pattern(self, tmp_path, caplog, pattern):
+    def test_parse_stix2_skips_malformed_indicator_pattern(self, tmp_path, pattern):
         stix_file = tmp_path / "malformed.stix2"
         stix_file.write_text(
             json.dumps(
@@ -89,11 +91,28 @@ class TestIndicators:
             )
         )
 
-        ind = Indicators(log=logging)
-        ind.load_indicators_files([str(stix_file)], load_default=False)
+        # Keep a regex regression from blocking the pytest process.
+        script = """
+import json
+import logging
+import sys
 
-        assert ind.ioc_collections[0]["domains"] == ["example.org"]
-        assert "indicator--malformed" in caplog.text
+from mvt.common.indicators import Indicators
+
+ind = Indicators(log=logging)
+ind.load_indicators_files([sys.argv[1]], load_default=False)
+print(json.dumps(ind.ioc_collections[0]["domains"]))
+"""
+        result = subprocess.run(
+            [sys.executable, "-c", script, str(stix_file)],
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=10,
+            env={**os.environ, "XDG_CONFIG_HOME": str(tmp_path)},
+        )
+        assert json.loads(result.stdout) == ["example.org"]
+        assert "indicator--malformed" in result.stderr
 
     def test_parse_stix2_amnesty(self):
         """
