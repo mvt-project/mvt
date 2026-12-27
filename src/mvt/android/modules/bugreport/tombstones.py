@@ -53,14 +53,12 @@ class Tombstones(TombstoneCrashArtifact, BugReportModule):
         for crash_id, paths in sorted(grouped.items()):
             parsed_sources: dict[str, dict] = {}
             source_records: dict[str, dict] = {}
-            file_times = {}
             for source in ("text", "protobuf"):
                 file_path = paths.get(source)
                 if file_path is None:
                     continue
                 file_name = file_path.rsplit("/", 1)[-1]
                 file_timestamp = self._get_file_modification_time(file_path)
-                file_times[source] = file_timestamp
                 source_info = {
                     "file_name": file_name,
                     "file_timestamp": file_timestamp.isoformat(),
@@ -105,18 +103,19 @@ class Tombstones(TombstoneCrashArtifact, BugReportModule):
                         canonical[key] = value
                 # A protobuf without a timestamp falls back to the time of its
                 # file. The text tombstone still states when the crash happened.
-                if protobuf_record:
-                    file_time, _ = self._parse_timestamp_string(
-                        "", file_times["protobuf"]
-                    )
-                    if canonical["timestamp"] == file_time:
-                        canonical["timestamp"] = text_record["timestamp"]
-                        canonical["timestamp_utc"] = text_record["timestamp_utc"]
+                if canonical["timestamp_source"] == "file":
+                    for key in ("timestamp", "timestamp_utc", "timestamp_source"):
+                        canonical[key] = text_record[key]
 
             differences = {}
             if text_record and protobuf_record:
                 for key in text_record.keys() & protobuf_record.keys():
-                    if key in ("file_name", "file_timestamp", "file_timestamp_utc"):
+                    if key in (
+                        "file_name",
+                        "file_timestamp",
+                        "file_timestamp_utc",
+                        "timestamp_source",
+                    ):
                         continue
                     if text_record[key] != protobuf_record[key]:
                         differences[key] = {
@@ -131,6 +130,22 @@ class Tombstones(TombstoneCrashArtifact, BugReportModule):
                 }
             )
             self.results.append(canonical)
+
+        without_time = [
+            result["crash_id"]
+            for result in self.results
+            if result["timestamp_source"] == "file"
+        ]
+        if without_time:
+            self.log.warning(
+                "%d tombstone(s) do not state the time of the crash, using the "
+                "time of the file instead%s: %s",
+                len(without_time),
+                ""
+                if self.zip_archive
+                else " (for an unpacked bugreport this can be the time it was unpacked)",
+                ", ".join(without_time),
+            )
 
         self.log.info(
             "Extracted a total of %d tombstone files",
