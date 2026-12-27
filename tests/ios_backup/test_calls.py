@@ -7,6 +7,7 @@ import sqlite3
 
 import pytest
 
+from mvt.common.alerts import AlertLevel
 from mvt.common.module import run_module
 from mvt.ios.modules.mixed.calls import Calls
 
@@ -44,3 +45,32 @@ def test_calls_reads_optional_call_flags(tmp_path, has_flags):
     assert record["number"] == "+491234"
     assert record["originated"] == (1 if has_flags else None)
     assert record["answered"] == (0 if has_flags else None)
+
+
+def test_detection_of_facetime_address(tmp_path, indicators_factory):
+    db_path = tmp_path / "CallHistory.storedata"
+    conn = sqlite3.connect(db_path)
+    conn.execute(
+        """
+        CREATE TABLE ZCALLRECORD (
+            ZDATE REAL, ZDURATION REAL, ZLOCATION TEXT, ZADDRESS BLOB,
+            ZSERVICE_PROVIDER TEXT
+        )
+        """
+    )
+    conn.executemany(
+        "INSERT INTO ZCALLRECORD VALUES (?, 0, NULL, ?, 'com.apple.FaceTime')",
+        [(1, None), (700000000, b"attacker@example.com"), (700000001, b"+491234")],
+    )
+    conn.commit()
+    conn.close()
+
+    module = Calls(file_path=str(db_path))
+    module.indicators = indicators_factory(emails=["attacker@example.com"])
+    run_module(module)
+
+    assert len(module.results) == 3
+    (alert,) = module.alertstore.alerts
+    assert alert.level == AlertLevel.CRITICAL
+    assert alert.matched_indicator.value == "attacker@example.com"
+    assert alert.event_time == module.results[1]["isodate"]

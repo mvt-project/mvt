@@ -389,6 +389,24 @@ class InteractionC(IOSExtraction):
 
         return records
 
+    def check_indicators(self) -> None:
+        if not self.indicators:
+            return
+
+        for result in self.results:
+            for party in ("sender", "recipient"):
+                ioc_match = self.indicators.check_email(
+                    result.get(f"{party}_identifier") or ""
+                )
+                if ioc_match:
+                    self.alertstore.critical(
+                        ioc_match.message,
+                        result.get("start_date") or "",
+                        result,
+                        matched_indicator=ioc_match.ioc,
+                    )
+                    break
+
     def _serialize_creation_date(
         self, record: ModuleAtomicResult, data: str
     ) -> Optional[dict]:

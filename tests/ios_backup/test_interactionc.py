@@ -3,8 +3,14 @@
 # Use of this software is governed by the MVT License 1.1 that can be found at
 #   https://license.mvt.re/1.1/
 
+import shutil
+import sqlite3
+
+import pytest
+
+from mvt.common.alerts import AlertLevel
 from mvt.common.module import run_module
-from mvt.ios.modules.mixed.interactionc import InteractionC
+from mvt.ios.modules.mixed.interactionc import INTERACTIONC_BACKUP_IDS, InteractionC
 from mvt.ios.modules.mixed.whatsapp_contacts import WhatsappContacts
 
 from ..utils import get_ios_backup_folder
@@ -103,3 +109,44 @@ class TestInteractionCModule:
             "[net.whatsapp.WhatsApp] OUTGOING from local user to "
             "+14155550100" in events
         )
+
+    @pytest.mark.parametrize(
+        "identifier, event_time",
+        [
+            # The sender of an incoming message.
+            ("+14155550101", "2025-09-10 12:26:40.000000"),
+            # The recipient of an outgoing message.
+            ("+14155550100", "2025-09-09 08:40:00.000000"),
+        ],
+    )
+    def test_detection_of_contact(
+        self, tmp_path, indicators_factory, identifier, event_time
+    ):
+        db_path = tmp_path / "interactionC.db"
+        backup_id = INTERACTIONC_BACKUP_IDS[0]
+        shutil.copy(f"{get_ios_backup_folder()}/{backup_id[:2]}/{backup_id}", db_path)
+        conn = sqlite3.connect(db_path)
+        conn.execute(
+            "UPDATE ZCONTACTS SET ZIDENTIFIER = 'attacker@example.com' "
+            "WHERE ZIDENTIFIER = ?",
+            (identifier,),
+        )
+        conn.commit()
+        conn.close()
+
+        m = InteractionC(file_path=str(db_path))
+        m.indicators = indicators_factory(emails=["attacker@example.com"])
+        run_module(m)
+
+        (alert,) = m.alertstore.alerts
+        assert alert.level == AlertLevel.CRITICAL
+        assert alert.matched_indicator.value == "attacker@example.com"
+        assert alert.event_time == event_time
+
+    def test_no_detection(self, indicators_factory):
+        m = InteractionC(target_path=get_ios_backup_folder())
+        m.indicators = indicators_factory(emails=["attacker@example.com"])
+        run_module(m)
+
+        assert len(m.results) == 3
+        assert m.alertstore.alerts == []

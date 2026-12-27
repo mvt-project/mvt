@@ -47,6 +47,21 @@ class Calls(IOSExtraction):
             f"during {record['duration']} seconds",
         }
 
+    def check_indicators(self) -> None:
+        if not self.indicators:
+            return
+
+        for result in self.results:
+            # FaceTime accounts can be email addresses.
+            ioc_match = self.indicators.check_email(result.get("number") or "")
+            if ioc_match:
+                self.alertstore.critical(
+                    ioc_match.message,
+                    result.get("isodate") or "",
+                    result,
+                    matched_indicator=ioc_match.ioc,
+                )
+
     def run(self) -> None:
         self._find_ios_database(
             backup_ids=CALLS_BACKUP_IDS, root_paths=CALLS_ROOT_PATHS

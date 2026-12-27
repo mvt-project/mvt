@@ -70,6 +70,8 @@ If indicators are provided through the command-line, email addresses are checked
 
 This JSON file is created by mvt-ios' `Calls` module. The module extracts records from a SQLite database located at */private/var/mobile/Library/CallHistoryDB/CallHistory.storedata*, which contains records of incoming and outgoing calls, including from messaging apps such as WhatsApp or Skype.
 
+If indicators are provided through the command-line, email addresses are checked against the other party of FaceTime calls. Any matches are stored in *calls_detected.json*.
+
 ---
 
 ### `chrome_favicon.json`
@@ -181,6 +183,8 @@ This JSON file is created by mvt-ios' `Shortcuts` module. The module extracts re
     Full filesystem dump: :material-check:
 
 This JSON file is created by mvt-ios' `InteractionC` module. The module extracts records from a SQLite database located at */private/var/mobile/Library/CoreDuet/People/interactionC.db*, which contains details about user interactions with installed apps.
+
+If indicators are provided through the command-line, email addresses are checked against the sender and the recipient of the interactions. Any matches are stored in *interaction_c_detected.json*.
 
 ---
 
@@ -312,7 +316,7 @@ If indicators are provided through the command-line, they are checked against th
 
 This JSON file is created by mvt-ios' `SMS` module. The module extracts a list of SMS messages from the SQLite database located at */private/var/mobile/Library/SMS/sms.db*.
 
-If indicators are provided through the command-line, they are checked against the extracted HTTP links. Any matches are stored in *sms_detected.json*.
+If indicators are provided through the command-line, they are checked against the extracted HTTP links, and email addresses are checked against the other party of iMessages. Any matches are stored in *sms_detected.json*.
 
 ---
 
