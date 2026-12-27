@@ -109,13 +109,20 @@ class Tombstones(TombstoneCrashArtifact, BugReportModule):
 
             differences = {}
             if text_record and protobuf_record:
+                ignored = {
+                    "file_name",
+                    "file_timestamp",
+                    "file_timestamp_utc",
+                    "timestamp_source",
+                }
+                # The time of a file is not a different time of the crash.
+                if "file" in (
+                    text_record["timestamp_source"],
+                    protobuf_record["timestamp_source"],
+                ):
+                    ignored |= {"timestamp", "timestamp_utc"}
                 for key in text_record.keys() & protobuf_record.keys():
-                    if key in (
-                        "file_name",
-                        "file_timestamp",
-                        "file_timestamp_utc",
-                        "timestamp_source",
-                    ):
+                    if key in ignored:
                         continue
                     if text_record[key] != protobuf_record[key]:
                         differences[key] = {

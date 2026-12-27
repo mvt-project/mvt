@@ -170,7 +170,25 @@ class TestBugreportAnalysis:
         assert module.results[0]["sources"]["protobuf"]["parsed"] is True
         assert module.results[0]["timestamp"] == expected.results[0]["timestamp"]
         assert module.results[0]["timestamp_source"] == "tombstone"
-        assert "timestamp_source" not in module.results[0]["differences"]
+        # The time of the protobuf file says nothing about the crash.
+        differences = module.results[0]["differences"]
+        assert not {"timestamp", "timestamp_utc", "timestamp_source"} & set(differences)
+
+    def test_different_tombstone_times_are_reported(self, tmp_path):
+        module = self._run_tombstones(
+            tmp_path,
+            {
+                "tombstone_00": "android_data/bugreport/FS/data/tombstones/tombstone_00",
+                "tombstone_00.pb": "android_data/tombstone_process.pb",
+            },
+        )
+
+        differences = module.results[0]["differences"]
+        assert differences["timestamp"] == {
+            "text": "2021-09-29 17:43:49.000000",
+            "protobuf": "2023-04-12 12:32:40.518290",
+        }
+        assert "timestamp_utc" in differences
 
     @pytest.mark.parametrize("unpacked", [True, False])
     def test_tombstone_time_taken_from_the_file_is_logged(
