@@ -102,3 +102,65 @@ class TestDatausageModule:
             for alert in m.alertstore.alerts
             if alert.level == AlertLevel.CRITICAL
         }
+
+    @pytest.mark.parametrize(
+        "statement",
+        [
+            # A process without timestamps and without a usage record.
+            "INSERT INTO ZPROCESS (Z_PK, ZPROCNAME) "
+            "VALUES ((SELECT max(Z_PK) + 1 FROM ZPROCESS), 'x')",
+            # A usage record without a process and without a timestamp.
+            "INSERT INTO ZLIVEUSAGE (ZHASPROCESS) VALUES (NULL)",
+        ],
+    )
+    def test_records_without_timestamp(self, tmp_path, indicator_file, statement):
+        """Records without a timestamp must not keep the other processes from
+        being checked for indicators, nor drop the timeline."""
+        backup_path = tmp_path / "backup"
+        shutil.copytree(get_ios_backup_folder(), backup_path)
+        file_id = DATAUSAGE_BACKUP_IDS[0]
+        conn = sqlite3.connect(backup_path / file_id[:2] / file_id)
+        conn.execute(statement)
+        conn.commit()
+        conn.close()
+
+        m = Datausage(target_path=str(backup_path))
+        ind = Indicators(log=logging.getLogger())
+        ind.parse_stix2(indicator_file)
+        ind.ioc_collections[0]["processes"].append("CumulativeUsageTracker")
+        m.indicators = ind
+        run_module(m)
+
+        critical_alerts = [
+            alert for alert in m.alertstore.alerts if alert.level == AlertLevel.CRITICAL
+        ]
+        assert len(critical_alerts) == 2
+        assert len(m.timeline) == 61
+        # A missing time reads "unknown time", not "None" or nothing.
+        for alert in m.alertstore.alerts:
+            for missing in ("on None", "at None", 'at "None"', "on .", "at  "):
+                assert missing not in alert.message
+
+    @pytest.mark.parametrize("column", ["ZFIRSTTIMESTAMP", "ZTIMESTAMP"])
+    def test_process_with_one_timestamp(self, tmp_path, column):
+        """A process with only one of its two timestamps keeps that time for
+        both."""
+        backup_path = tmp_path / "backup"
+        shutil.copytree(get_ios_backup_folder(), backup_path)
+        file_id = DATAUSAGE_BACKUP_IDS[0]
+        conn = sqlite3.connect(backup_path / file_id[:2] / file_id)
+        conn.execute(
+            f"INSERT INTO ZPROCESS (Z_PK, ZPROCNAME, {column}) "
+            "VALUES ((SELECT max(Z_PK) + 1 FROM ZPROCESS), 'x', 588700000)"
+        )
+        conn.commit()
+        conn.close()
+
+        m = Datausage(target_path=str(backup_path))
+        run_module(m)
+
+        record = next(r for r in m.results if r["proc_name"] == "x")
+        assert record["first_isodate"][0:19] == "2019-08-28 15:46:40"
+        assert record["isodate"] == record["first_isodate"]
+        assert record["live_isodate"] == record["first_isodate"]
+        assert len(m.timeline) == 61
