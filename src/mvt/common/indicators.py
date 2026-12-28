@@ -27,6 +27,9 @@ logger = logging.getLogger(__name__)
 
 URL_CHECK_MAX_WORKERS = 20
 
+# Suffixes of the files that SQLite keeps next to a database.
+SQLITE_SIDE_FILE_SUFFIXES = ("-wal", "-shm", "-journal")
+
 
 @dataclass
 class Indicator:
@@ -682,8 +685,16 @@ class Indicators:
 
         for ioc in self.get_iocs("file_paths"):
             # Strip any trailing slash from indicator paths to match
-            # directories.
-            if file_path.startswith(ioc.value.rstrip("/")):
+            # directories. Only a whole path component may match, so
+            # "/private/var/tmp/hooker" does not flag "/private/var/tmp/hookers".
+            # The files that SQLite keeps next to a database match as well.
+            ioc_path = ioc.value.rstrip("/")
+            side_files = [ioc_path + suffix for suffix in SQLITE_SIDE_FILE_SUFFIXES]
+            if (
+                file_path == ioc_path
+                or file_path.startswith(ioc_path + "/")
+                or file_path in side_files
+            ):
                 return IndicatorMatch(
                     ioc=ioc,
                     message=f'Found a known suspicious file path "{file_path}" matching indicators form "{ioc.name}"',
