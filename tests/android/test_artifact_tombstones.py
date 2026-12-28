@@ -192,6 +192,65 @@ class TestTombstoneCrashArtifact:
         assert [alert.matched_indicator.value for alert in alerts] == matches
         assert result["command_line"] == ["/bin/implant", "--config", "/tmp/config"]
 
+    # Android 9 and older print neither a Timestamp nor a uid line.
+    ANDROID_9_TOMBSTONE = (
+        "Build fingerprint: 'test/test/test:9/TEST/1:user/release-keys'\n"
+        "Revision: '0'\n"
+        "ABI: 'arm64'\n"
+        "pid: 9850, tid: 9893, name: worker  >>> com.example.implant <<<\n"
+        "signal 11 (SIGSEGV), code 1 (SEGV_MAPERR), fault addr 0x4\n"
+    )
+
+    @pytest.mark.parametrize(
+        ("offset", "timestamp_utc"),
+        [
+            (None, None),
+            (datetime.timedelta(hours=2), "2019-08-01 07:15:30.000000"),
+        ],
+    )
+    def test_text_tombstone_without_timestamp_and_uid(self, offset, timestamp_utc):
+        tombstone_artifact = TombstoneCrashArtifact()
+        timezone = None if offset is None else datetime.timezone(offset)
+        tombstone_artifact.parse(
+            "tombstone_00",
+            datetime.datetime(2019, 8, 1, 9, 15, 30, tzinfo=timezone),
+            self.ANDROID_9_TOMBSTONE.encode(),
+        )
+
+        result = tombstone_artifact.results[0]
+        assert result["timestamp"] == "2019-08-01 09:15:30.000000"
+        assert result["timestamp_utc"] == timestamp_utc
+        assert result["timestamp_source"] == "file"
+        assert result["uid"] is None
+        assert result["pid"] == 9850
+        assert result["signal_info"]["name"] == "SIGSEGV"
+
+        event = tombstone_artifact.serialize(result)
+        assert event["timestamp"] == "2019-08-01 09:15:30.000000"
+        assert "running as UID 'unknown'" in event["data"]
+
+    def test_check_text_tombstone_without_timestamp_and_uid(self, indicator_file):
+        tombstone_artifact = TombstoneCrashArtifact()
+        tombstone_artifact.parse(
+            "tombstone_00",
+            datetime.datetime(2019, 8, 1, 9, 15, 30),
+            self.ANDROID_9_TOMBSTONE.encode(),
+        )
+        indicators = Indicators(log=logging.getLogger())
+        indicators.parse_stix2(indicator_file)
+        tombstone_artifact.indicators = indicators
+
+        tombstone_artifact.check_indicators()
+        assert tombstone_artifact.alertstore.alerts == []
+
+        indicators.ioc_collections[0]["app_ids"].append("com.example.implant")
+        tombstone_artifact.check_indicators()
+        alerts = tombstone_artifact.alertstore.alerts
+        assert [alert.matched_indicator.value for alert in alerts] == [
+            "com.example.implant"
+        ]
+        assert alerts[0].event_time == "2019-08-01 09:15:30.000000"
+
     def test_check_process_of_protobuf_tombstone(self, indicator_file):
         with open(get_artifact("android_data/tombstone_process.pb"), "rb") as f:
             tombstone = Tombstone().parse(f.read())
@@ -235,6 +294,7 @@ class TestTombstoneCrashArtifact:
         # Timelines use the device's wall clock; the offset gives the UTC time.
         assert tombstone_result.get("timestamp") == "2023-04-12 12:32:40.518290"
         assert tombstone_result.get("timestamp_utc") == "2023-04-12 10:32:40.518290"
+        assert tombstone_result.get("timestamp_source") == "tombstone"
 
     def test_tombstone_pb_empty_timestamp(self):
         """Test parsing a protobuf tombstone with an empty timestamp."""
@@ -254,6 +314,7 @@ class TestTombstoneCrashArtifact:
         # When tombstone has empty timestamp, should use file modification time
         assert result.get("timestamp") == "2024-01-15 10:30:45.123456"
         assert result.get("timestamp_utc") is None
+        assert result.get("timestamp_source") == "file"
         assert result.get("pid") == 12345
         assert result.get("uid") == 1000
         assert result.get("signal_info", {}).get("name") == "SIGSEGV"
@@ -299,6 +360,7 @@ class TestTombstoneCrashArtifact:
 
         # Verify whitespace timestamp is treated as empty
         assert result.get("timestamp") == "2024-03-10 08:00:00.000000"
+        assert result.get("timestamp_source") == "file"
         assert result.get("pid") == 11111
         assert result.get("uid") == 2000
         assert result.get("signal_info", {}).get("name") == "SIGILL"
