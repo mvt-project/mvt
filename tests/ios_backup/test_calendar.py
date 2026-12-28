@@ -5,6 +5,8 @@
 
 import logging
 import os
+import shutil
+import sqlite3
 
 import pytest
 
@@ -45,6 +47,39 @@ class TestCalendarModule:
         run_module(m)
         assert len(m.results) == 1
         assert len(m.timeline) == 4
+        assert len(m.alertstore.alerts) == 1
+        assert m.alertstore.alerts[0].event_time == m.results[0]["creation_date"]
+
+    @pytest.mark.parametrize(
+        "field, value",
+        [
+            ("url", "https://badbadbad.example.org/a"),
+            ("summary", "Win a prize: https://badbadbad.example.org/a"),
+            ("description", "Join (https://badbadbad.example.org/a)."),
+        ],
+    )
+    def test_calendar_link_detection(self, indicator_file, tmp_path, field, value):
+        db_path = tmp_path / "Calendar.sqlitedb"
+        shutil.copy(
+            os.path.join(
+                get_ios_backup_folder(),
+                "20",
+                "2041457d5fe04d39d0ab481178355df6781e6858",
+            ),
+            db_path,
+        )
+        conn = sqlite3.connect(db_path)
+        conn.execute(f"UPDATE CalendarItem SET {field} = ?", (value,))
+        conn.commit()
+        conn.close()
+
+        m = Calendar(file_path=str(db_path))
+        m.indicators = Indicators(log=logging.getLogger())
+        m.indicators.parse_stix2(indicator_file)
+        m.indicators.ioc_collections[0]["domains"].append("badbadbad.example.org")
+        run_module(m)
+
+        assert m.results[0]["links"] == ["https://badbadbad.example.org/a"]
         assert len(m.alertstore.alerts) == 1
         assert m.alertstore.alerts[0].event_time == m.results[0]["creation_date"]
 
