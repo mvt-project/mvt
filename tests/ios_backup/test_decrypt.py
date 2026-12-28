@@ -4,6 +4,7 @@
 #   https://license.mvt.re/1.1/
 
 import hashlib
+import json
 import logging
 import plistlib
 import sqlite3
@@ -309,3 +310,121 @@ def test_process_backup_logs_worker_errors(mocker, tmp_path, caplog):
         decryptor.process_backup()
 
     assert "Failed to decrypt file failing-file: broken file" in caplog.text
+
+
+def _mbfile(size, wrapped_key=None):
+    """Create the metadata of a file, as in the "file" column of the manifest."""
+    fields = {"Size": size, "ProtectionClass": 1}
+    objects = ["$null", fields]
+    if wrapped_key:
+        fields["EncryptionKey"] = plistlib.UID(2)
+        objects.append({"NS.data": (1).to_bytes(4, "little") + wrapped_key})
+    return plistlib.dumps(
+        {"$top": {"root": plistlib.UID(1)}, "$objects": objects},
+        fmt=plistlib.FMT_BINARY,
+    )
+
+
+@pytest.mark.parametrize("max_workers", [1, 4], ids=["serial", "parallel"])
+def test_decryption_report(mocker, tmp_path, caplog, max_workers):
+    backup_path = tmp_path / "backup"
+    destination = tmp_path / "destination"
+    backup_path.mkdir()
+    (backup_path / "Manifest.plist").touch()
+
+    class_key = b"c" * 32
+    file_key = b"k" * 32
+    encrypted = _mbfile(5, AES.new(class_key, AES.MODE_KW).seal(file_key))
+
+    records = []
+    for index in range(10):
+        file_id = f"{index:02x}" + "1" * 38
+        _encrypted_file(backup_path, file_id, file_key, b"plain")
+        records.append((file_id, f"encrypted-{index}", encrypted, 1))
+    for prefix, name, content, metadata in (
+        ("a0", "unencrypted", b"plain", _mbfile(5)),
+        ("a1", "truncated", b"not a full block", encrypted),
+        ("a2", "bad-metadata", b"plain", b"damaged"),
+    ):
+        file_id = prefix + "2" * 38
+        (backup_path / prefix).mkdir()
+        (backup_path / prefix / file_id).write_bytes(content[:15])
+        records.append((file_id, name, metadata, 1))
+    records += [
+        ("b0" + "3" * 38, "missing", encrypted, 1),
+        ("../../outside", "unsafe", encrypted, 1),
+        ("c0" + "4" * 38, "folder", encrypted, 2),
+        ("c1" + "4" * 38, "link", encrypted, 4),
+    ]
+    # The folder of this file cannot be created in the destination.
+    destination.mkdir()
+    (destination / "a3").write_bytes(b"")
+    _encrypted_file(backup_path, "a3" + "5" * 38, file_key, b"plain")
+    records.append(("a3" + "5" * 38, "blocked", encrypted, 1))
+
+    manifest = backup_path / "Manifest.db"
+    conn = sqlite3.connect(manifest)
+    conn.execute("CREATE TABLE Files(fileID, relativePath, file, flags, domain);")
+    conn.executemany("INSERT INTO Files VALUES (?, ?, ?, ?, 'Domain');", records)
+    conn.commit()
+
+    backup = MVTEncryptedBackup(
+        backup_directory=str(backup_path), passphrase_key=b"d" * 32
+    )
+    mocker.patch.object(backup, "_read_and_unlock_keybag", return_value=True)
+    mocker.patch.object(backup, "save_manifest_file")
+    cursor_context = mocker.MagicMock()
+    cursor_context.__enter__.return_value = conn.cursor()
+    mocker.patch.object(backup, "manifest_db_cursor", return_value=cursor_context)
+    backup.keybag = mocker.Mock()
+    backup.keybag.unwrap_key_for_class.side_effect = (
+        lambda protection_class, wrapped_file_key: AES.new(
+            class_key, AES.MODE_KW
+        ).unseal(wrapped_file_key)
+    )
+
+    decryptor = DecryptBackup(
+        str(backup_path), str(destination), max_workers=max_workers
+    )
+    decryptor._backup = backup
+    with caplog.at_level(logging.INFO, logger="mvt.ios.decrypt"):
+        # The report of a second run must not include the first run.
+        decryptor.process_backup()
+        cursor_context.__enter__.return_value = conn.cursor()
+        decryptor.process_backup()
+    conn.close()
+
+    text = (destination / "decryption_report.json").read_text(encoding="utf-8")
+    report = json.loads(text)
+    assert report["counts"] == {
+        "decrypted": 10,
+        "copied": 1,
+        "missing": 1,
+        "unsafe": 1,
+        "failed": 3,
+    }
+    assert report["total"] == sum(report["counts"].values()) == 16
+
+    # The counts agree with the files in the destination folder.
+    stored = [path for path in destination.glob("*/*") if path.is_file()]
+    assert len(stored) == 11
+    assert all(path.read_bytes() == b"plain" for path in stored)
+
+    assert report["missing"] == [
+        {
+            "file_id": "b0" + "3" * 38,
+            "domain": "Domain",
+            "relative_path": "missing",
+            "reason": "File not found in the backup folder",
+        }
+    ]
+    assert [entry["relative_path"] for entry in report["unsafe"]] == ["unsafe"]
+    failed = {entry["relative_path"]: entry["reason"] for entry in report["failed"]}
+    assert set(failed) == {"truncated", "bad-metadata", "blocked"}
+    assert "not a multiple of 16" in failed["truncated"]
+    assert all(failed.values())
+
+    summary = [r for r in caplog.records if r.getMessage().startswith("Processed 16")]
+    assert [r.levelname for r in summary] == ["WARNING", "WARNING"]
+    assert file_key.hex() not in text + caplog.text
+    assert "Copied unencrypted file unencrypted" in caplog.text

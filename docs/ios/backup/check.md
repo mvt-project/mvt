@@ -58,6 +58,22 @@ You can specify the password in the environment variable `MVT_IOS_BACKUP_PASSWOR
 MVT_IOS_BACKUP_PASSWORD="mypassword" mvt-ios decrypt-backup -d /path/to/decrypted /path/to/backup
 ```
 
+### Check that the decryption is complete
+
+A file which MVT could not decrypt is not available to the later checks. A check that finds nothing can then be misleading. At the end, `decrypt-backup` shows how many files it processed, and it writes `decryption_report.json` to the destination folder.
+
+The `counts` in this report have one category for each regular file of the manifest:
+
+| Category | Meaning |
+|---|---|
+| `decrypted` | The file was decrypted. |
+| `copied` | The file was not encrypted, so MVT copied it. |
+| `missing` | The manifest lists the file, but the backup folder does not contain it. This is normal for a partial backup. |
+| `unsafe` | The path of the file points outside the backup folder or the destination folder, so MVT did not process it. |
+| `failed` | MVT could not decrypt or copy the file. |
+
+For the last three categories, the report lists the ID, domain, path and reason for each file.
+
 ## Run `mvt-ios` on a Backup
 
 Once you have a decrypted backup available for analysis you can use the `check-backup` subcommand:
