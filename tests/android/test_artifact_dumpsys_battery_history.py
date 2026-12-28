@@ -4,6 +4,8 @@
 #   https://license.mvt.re/1.1/
 import logging
 
+import pytest
+
 from mvt.android.artifacts.dumpsys_battery_history import DumpsysBatteryHistoryArtifact
 from mvt.common.indicators import Indicators
 
@@ -62,6 +64,39 @@ class TestDumpsysBatteryHistoryArtifact:
         }
         assert dba.results[1]["event"] == "end_job"
         assert dba.results[1]["uid"] == "u0a123"
+
+    @pytest.mark.parametrize(
+        "time_marker, event_time, expected",
+        [
+            (
+                "07-15 20:27:10.004 RESET:TIME: 2025-07-15-20-27-10",
+                "07-15 20:27:39.431",
+                "2025-07-15 20:27:39.431000",
+            ),
+            (
+                "12-31 23:58:10.004 RESET:TIME: 2025-12-31-23-58-10",
+                "01-01 00:00:05.310",
+                "2026-01-01 00:00:05.310000",
+            ),
+            (
+                "02-28 10:00:00.004 RESET:TIME: 2024-02-28-10-00-00",
+                "02-29 08:15:30.000",
+                "2024-02-29 08:15:30.000000",
+            ),
+        ],
+    )
+    def test_absolute_timestamps_get_year_from_time_marker(
+        self, time_marker, event_time, expected
+    ):
+        dba = DumpsysBatteryHistoryArtifact()
+        dba.parse(
+            "Battery History [Format: 2] (2% used, 96KB used of 4096KB):\n"
+            f"  {time_marker}\n"
+            f'  {event_time} 100 +top=u0a123:"com.example"\n'
+            "\n"
+        )
+
+        assert [record["timestamp"] for record in dba.results] == [expected]
 
     def test_wake_lock_without_component_is_retained(self):
         dba = DumpsysBatteryHistoryArtifact()

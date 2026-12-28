@@ -31,9 +31,17 @@ class DumpsysBatteryHistoryArtifact(AndroidArtifact):
                 )
 
     @staticmethod
-    def _parse_wall_time(value: str) -> datetime.datetime | None:
+    def _parse_wall_time(
+        value: str, anchor_time: datetime.datetime | None = None
+    ) -> datetime.datetime | None:
         if re.fullmatch(r"\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d+", value):
-            value = f"1900-{value}"
+            year = 1900
+            if anchor_time is not None:
+                year = anchor_time.year
+                # An earlier month means the history ran into the next year.
+                if int(value[:2]) < anchor_time.month:
+                    year += 1
+            value = f"{year}-{value}"
         for date_format in (
             "%Y-%m-%d-%H-%M-%S-%f",
             "%Y-%m-%d-%H-%M-%S",
@@ -119,7 +127,7 @@ class DumpsysBatteryHistoryArtifact(AndroidArtifact):
                 continue
             if len(fields) > 1 and re.fullmatch(r"\d{2}-\d{2}", fields[0]):
                 time_elapsed = " ".join(fields[:2])
-                line_time = self._parse_wall_time(time_elapsed)
+                line_time = self._parse_wall_time(time_elapsed, anchor_time)
                 elapsed = None
             else:
                 time_elapsed = fields[0]
