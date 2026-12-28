@@ -521,6 +521,12 @@ class CmdAndroidCheckAndroidQF(Command):
                 "Skipping bugreport modules: invalid bugreport.zip (%s)", exc
             )
             return False
+        except (OSError, zlib.error) as exc:
+            self.log.warning(
+                "Skipping bugreport modules: could not read bugreport.zip (%s)",
+                exc,
+            )
+            return False
         else:
             # The acquisition's own getprop.txt takes precedence over the
             # timezone named in the bugreport.
