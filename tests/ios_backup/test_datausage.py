@@ -54,6 +54,18 @@ class TestDatausageModule:
             "matched_indicator" not in alert["event"] for alert in serialized_alerts
         )
 
+    def test_detection_of_app_id(self, indicators_factory):
+        m = Datausage(target_path=get_ios_backup_folder())
+        m.indicators = indicators_factory(app_ids=["com.apple.facetime"])
+        run_module(m)
+        critical_alerts = [
+            alert for alert in m.alertstore.alerts if alert.level == AlertLevel.CRITICAL
+        ]
+        assert critical_alerts
+        assert {alert.event["bundle_id"] for alert in critical_alerts} == {
+            "com.apple.facetime"
+        }
+
     @pytest.mark.parametrize("has_wifi_columns", [True, False])
     def test_live_usage_without_process(
         self, tmp_path, indicator_file, has_wifi_columns

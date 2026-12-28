@@ -34,3 +34,13 @@ class TestTCCModule:
         assert len(m.alertstore.alerts) == 1
         assert m.alertstore.alerts[0].event["service"] == "kTCCServiceLiverpool"
         assert m.alertstore.alerts[0].event["client"] == "Launch"
+
+    def test_tcc_detection_of_app_id(self, indicators_factory):
+        m = TCC(target_path=get_ios_backup_folder())
+        m.indicators = indicators_factory(app_ids=["net.whatsapp.WhatsApp"])
+        run_module(m)
+        # "Launch" is a process name in the default indicators.
+        assert {alert.event["client"] for alert in m.alertstore.alerts} == {
+            "Launch",
+            "net.whatsapp.WhatsApp",
+        }

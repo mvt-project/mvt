@@ -104,7 +104,9 @@ class LocationdClients(IOSExtraction):
                 continue
 
             if "BundleId" in result:
-                ioc_match = self.indicators.check_process(result["BundleId"])
+                ioc_match = self.indicators.check_process(
+                    result["BundleId"]
+                ) or self.indicators.check_app_id(result["BundleId"])
                 if ioc_match:
                     self.alertstore.high(
                         f"Found a suspicious process name in LocationD entry {result['package']}",

@@ -21,6 +21,11 @@ class TestLocationdClientsModule:
                 {"package": "client", "BundleId": "com.example.implant"},
             ),
             (
+                "app_ids",
+                "com.example.implant",
+                {"package": "client", "BundleId": "com.example.implant"},
+            ),
+            (
                 "file_paths",
                 "/private/var/tmp/implant",
                 {"package": "client", "BundlePath": "/private/var/tmp/implant"},

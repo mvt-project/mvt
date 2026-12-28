@@ -62,7 +62,10 @@ class OSAnalyticsADDaily(IOSExtraction):
             return
 
         for result in self.results:
-            ioc_match = self.indicators.check_process(result["package"])
+            # The package is a bundle ID or the name of a process.
+            ioc_match = self.indicators.check_process(
+                result["package"]
+            ) or self.indicators.check_app_id(result["package"])
             if ioc_match:
                 self.alertstore.critical(
                     ioc_match.message,
