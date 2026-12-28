@@ -8,7 +8,15 @@ from typing import List
 
 def warn_android_patch_level(patch_level: str, log) -> str | bool:
     """Alert if Android patch level out-of-date"""
-    patch_date = datetime.strptime(patch_level, "%Y-%m-%d")
+    try:
+        patch_date = datetime.strptime(patch_level, "%Y-%m-%d")
+    except ValueError:
+        log.warning(
+            'Unable to check the age of the Android patch level: "%s" is not a date',
+            patch_level,
+        )
+        return False
+
     if (datetime.now() - patch_date) > timedelta(days=6 * 31):
         warning_message = (
             f"This phone has not received security updates "
