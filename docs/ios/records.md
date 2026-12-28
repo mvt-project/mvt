@@ -206,6 +206,10 @@ If indicators are provided through the command-line, they are checked against th
 
 An incomplete backup still lists in its manifest the files it failed to acquire. Those records carry a `"missing": true` field, and the module reports how many of them it found. Use it to tell a module which returned nothing because the artifact was not acquired apart from one which found nothing on a device that never had it.
 
+The record of a symbolic link has a `symlink_target` field with the original target. The target is also checked against the file indicators, and the alert tells whether the path of the link or its target matched. MVT never follows these links.
+
+The `protection_class` field contains the data protection class of the file, and `has_encryption_key` tells whether the manifest has an encryption key for it. The key itself is not stored in the results.
+
 Files must be stored at their expected paths inside the backup folder. If the module cannot finish listing the backup files, it logs a warning and skips the missing-file check; the manifest metadata is still extracted.
 
 ---

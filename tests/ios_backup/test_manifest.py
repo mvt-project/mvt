@@ -6,7 +6,9 @@
 import gc
 import logging
 import os
+import plistlib
 import shutil
+import sqlite3
 import warnings
 from pathlib import Path
 
@@ -42,6 +44,52 @@ def backup_without_stored_files(tmp_path):
             backup_file.unlink()
 
     return str(backup_path)
+
+
+def _mbfile(root=1, **fields):
+    """Create the archived metadata of a file, as in the "file" column."""
+    archived = {
+        "Birth": 1610674669,
+        "LastModified": 1610674670,
+        "LastStatusChange": 1610674671,
+        "Mode": 0o100644,
+        "UserID": 0,
+        "GroupID": 0,
+        "Size": 0,
+        "ProtectionClass": 3,
+        **fields,
+    }
+    for key in [key for key, value in archived.items() if value is None]:
+        del archived[key]
+    objects = ["$null", *["unused"] * (root - 1), archived]
+    for key in ("Target", "EncryptionKey"):
+        if isinstance(archived.get(key), (str, dict)):
+            objects.append(archived[key])
+            archived[key] = plistlib.UID(len(objects) - 1)
+    return plistlib.dumps(
+        {"$top": {"root": plistlib.UID(root)}, "$objects": objects},
+        fmt=plistlib.FMT_BINARY,
+    )
+
+
+def _run_manifest(tmp_path, *files, indicators=None):
+    """Run the module on a backup with only these (path, flags, metadata) files."""
+    conn = sqlite3.connect(tmp_path / "Manifest.db")
+    conn.execute("CREATE TABLE Files (fileID, domain, relativePath, flags, file);")
+    conn.executemany(
+        "INSERT INTO Files VALUES (?, 'HomeDomain', ?, ?, ?);",
+        [(f"{i:040x}", *file) for i, file in enumerate(files)],
+    )
+    conn.commit()
+    conn.close()
+
+    m = Manifest(target_path=str(tmp_path))
+    if indicators:
+        m.indicators = Indicators(log=logging.getLogger())
+        collection = m.indicators._new_collection("1", "test", "", "test.stix2", "")
+        m.indicators.ioc_collections = [{**collection, **indicators}]
+    run_module(m)
+    return m
 
 
 class TestIOSExtraction:
@@ -201,3 +249,113 @@ class TestManifestModule:
         m.indicators = ind
         run_module(m)
         assert len(m.alertstore.alerts) == 1
+
+    def test_symlink_targets_of_a_real_backup(self):
+        m = Manifest(target_path=get_ios_backup_folder())
+        run_module(m)
+
+        links = [result for result in m.results if result["flags"] == 4]
+        assert len(links) == 14
+        assert all(link["symlink_target"] for link in links)
+        assert all("symlink_target" not in r for r in m.results if r["flags"] != 4)
+
+        target = "/var/db/timezone/zoneinfo/Europe/London"
+        assert target in [link["symlink_target"] for link in links]
+        assert any(
+            f"timezone/localtime -> {target} - " in entry["data"]
+            for entry in m.timeline
+        )
+
+    def test_encryption_key_is_not_in_the_results(self):
+        m = Manifest(target_path=get_ios_backup_folder())
+        run_module(m)
+
+        # The test backup was encrypted, so each regular file has a key.
+        for result in m.results:
+            assert result["has_encryption_key"] is (result["flags"] == 1)
+            assert isinstance(result["protection_class"], int)
+            assert isinstance(result["group"], int)
+            assert not any(
+                isinstance(value, (bytes, dict)) for value in result.values()
+            )
+
+    def test_metadata_of_an_unencrypted_backup(self, tmp_path):
+        m = _run_manifest(tmp_path, ("a", 1, _mbfile()))
+        result = m.results[0]
+        assert result["has_encryption_key"] is False
+        assert result["protection_class"] == 3
+        assert result["owner"] == result["group"] == result["size"] == 0
+        assert result["mode"] == "0o100644"
+
+    def test_metadata_root_can_be_at_any_position(self, tmp_path):
+        data = _mbfile(root=2, Target="/var/a", EncryptionKey={"NS.data": b"secret"})
+        result = _run_manifest(tmp_path, ("a", 4, data)).results[0]
+        assert result["modified"].startswith("2021-01-15 01:37:50")
+        assert result["symlink_target"] == "/var/a"
+        assert result["has_encryption_key"] is True
+
+    def test_missing_and_malformed_metadata(self, tmp_path):
+        m = _run_manifest(
+            tmp_path,
+            ("no_mode", 1, _mbfile(Mode=None)),
+            ("no_birth", 1, _mbfile(Birth=None)),
+            ("bad_target", 4, _mbfile(Target=plistlib.UID(99))),
+            ("null_target", 4, _mbfile(Target=plistlib.UID(0))),
+            ("not_a_plist", 1, b"damaged"),
+            ("intact", 1, _mbfile()),
+        )
+        results = {result["relative_path"]: result for result in m.results}
+        assert len(results) == 6
+        for name in ("no_mode", "no_birth", "bad_target", "null_target", "intact"):
+            assert results[name]["modified"].startswith("2021-01-15 01:37:50")
+            assert "symlink_target" not in results[name]
+        assert results["no_mode"]["mode"] == ""
+        assert results["no_birth"]["created"] == ""
+        assert "modified" not in results["not_a_plist"]
+        assert all(entry["timestamp"] for entry in m.timeline)
+
+    @pytest.mark.parametrize(
+        "target, indicator",
+        [
+            ("/private/var/db/implant/bin", "/private/var/db/implant/"),
+            ("/var/db/implant", "/private/var/db/implant/"),
+            ("/private/var/db/implant/bin", "/var/db/implant"),
+            ("../../implant/bin", "/implant"),
+        ],
+    )
+    def test_symlink_target_matches_file_path_indicator(
+        self, tmp_path, target, indicator
+    ):
+        # The target does not exist in the backup.
+        m = _run_manifest(
+            tmp_path,
+            ("Library/Caches/link", 4, _mbfile(Target=target)),
+            ("Library/Caches/other", 4, _mbfile(Target="/var/db/other")),
+            indicators={"file_paths": [indicator]},
+        )
+        assert len(m.alertstore.alerts) == 1
+        alert = m.alertstore.alerts[0]
+        assert f'"Library/Caches/link" points to "{target}"' in alert.message
+        assert alert.matched_indicator.value == indicator
+        assert alert.event["symlink_target"] == target
+
+    @pytest.mark.parametrize(
+        "path, target, link_matches, target_matches",
+        [
+            ("Library/implant", "/var/db/other", True, False),
+            ("Library/other", "/var/db/implant", False, True),
+            ("Library/implant", "/var/db/implant", True, True),
+        ],
+    )
+    def test_symlink_raises_one_alert_that_tells_what_matched(
+        self, tmp_path, path, target, link_matches, target_matches
+    ):
+        m = _run_manifest(
+            tmp_path,
+            (path, 4, _mbfile(Target=target)),
+            indicators={"file_names": ["implant"]},
+        )
+        assert len(m.alertstore.alerts) == 1
+        message = m.alertstore.alerts[0].message
+        assert message.startswith("Found a known suspicious file name") is link_matches
+        assert ("points to" in message) is target_matches
