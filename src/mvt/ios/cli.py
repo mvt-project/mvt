@@ -223,7 +223,8 @@ def decrypt_backup(ctx, destination, jobs, password, key_file, hashes, backup_pa
     help=HELP_MSG_BACKUP_KEYFILE,
 )
 @click.argument("BACKUP_PATH", type=click.Path(exists=True))
-def extract_key(password, key_file, backup_path):
+@click.pass_context
+def extract_key(ctx, password, key_file, backup_path):
     from .decrypt import DecryptBackup
 
     backup = DecryptBackup(backup_path)
@@ -246,10 +247,13 @@ def extract_key(password, key_file, backup_path):
         password = prompt_password("Enter backup password: ")
 
     backup.decrypt_with_password(password)
-    backup.get_key()
+    if not backup.can_process():
+        ctx.exit(1)
 
-    if key_file:
-        backup.write_key(key_file)
+    backup.get_key(log_key=not key_file)
+
+    if key_file and not backup.write_key(key_file):
+        ctx.exit(1)
 
 
 # ==============================================================================

@@ -333,6 +333,12 @@ class DecryptBackup:
         with open(key_file, "rb") as handle:
             key_bytes = handle.read()
 
+        # Accept a trailing LF or CRLF from editors that add a newline.
+        if key_bytes.endswith(b"\r\n"):
+            key_bytes = key_bytes[:-2]
+        elif key_bytes.endswith(b"\n"):
+            key_bytes = key_bytes[:-1]
+
         # Key should be 64 hex encoded characters (32 raw bytes)
         if not re.fullmatch(rb"[0-9a-fA-F]{64}", key_bytes):
             log.critical(
@@ -368,38 +374,44 @@ class DecryptBackup:
             log.exception(exc)
             log.critical("Failed to decrypt backup.")
 
-    def get_key(self) -> None:
-        """Retrieve and prints the encryption key."""
+    def get_key(self, *, log_key: bool = True) -> None:
+        """Retrieve the encryption key."""
         if not self._backup:
             return
 
         self._decryption_key = self._backup.get_decryption_key()
-        log.info(
-            'Derived decryption key for backup at path %s is: "%s"',
-            self.backup_path,
-            self._decryption_key,
-        )
+        if log_key:
+            log.info(
+                'Derived decryption key for backup at path %s is: "%s"',
+                self.backup_path,
+                self._decryption_key,
+            )
 
-    def write_key(self, key_path: str) -> None:
+    def write_key(self, key_path: str) -> bool:
         """Save extracted key to file.
 
         :param key_path: Path to the file where to write the derived decryption
                          key.
+        :returns: True if the key was written.
 
         """
         if not self._decryption_key:
-            return
+            return False
 
         try:
-            with open(key_path, "w", encoding="utf-8") as handle:
+            fd = os.open(key_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
                 handle.write(self._decryption_key)
+            if os.name == "posix":
+                os.chmod(key_path, 0o600)
         except Exception as exc:
             log.exception(exc)
             log.critical("Failed to write key to file: %s", key_path)
-            return
+            return False
         else:
             log.info(
                 "Wrote decryption key to file: %s. This file is "
                 "equivalent to a plaintext password. Keep it safe!",
                 key_path,
             )
+            return True

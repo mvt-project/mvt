@@ -18,7 +18,7 @@ To generate a key file, you will need your device backup and the backup password
       -k, --key-file FILE  Key file to be written (if unset, will print to STDOUT)
       --help               Show this message and exit.
 
-You can specify the password on the command line, or omit the `-p` option to have MVT prompt for a password. The `-k` option specifies where to save the file containing the decryption key. If `-k` is omitted, MVT will display the decryption key without saving.
+You can specify the password on the command line, or omit the `-p` option to have MVT prompt for a password. The `-k` option specifies where to save the file containing the decryption key. If `-k` is omitted, MVT will display the decryption key without saving. If `-k` is set, the key is written to that file and is not printed. On POSIX the file is created with owner-only permissions.
 
 _Note_: This decryption key is sensitive data! Keep the file safe.
 
