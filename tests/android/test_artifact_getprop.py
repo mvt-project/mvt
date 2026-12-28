@@ -4,6 +4,8 @@
 #   https://license.mvt.re/1.1/
 import logging
 
+import pytest
+
 from mvt.android.artifacts.getprop import GetProp
 from mvt.common.indicators import Indicators
 
@@ -39,6 +41,36 @@ class TestGetPropArtifact:
         assert len(gp.alertstore.alerts) == 0
         gp.check_indicators()
         assert len(gp.alertstore.alerts) == 1
+
+    @pytest.mark.parametrize("patch_level", ["", "unknown", "2021-05"])
+    def test_ioc_check_with_invalid_patch_level(
+        self, indicator_file, patch_level, caplog
+    ):
+        gp = GetProp()
+        gp.parse(
+            f"[ro.build.version.security_patch]: [{patch_level}]\n"
+            "[dalvik.vm.appimageformat]: [lz4]\n"
+        )
+
+        ind = Indicators(log=logging.getLogger())
+        ind.parse_stix2(indicator_file)
+        ind.ioc_collections[0]["android_property_names"].append(
+            "dalvik.vm.appimageformat"
+        )
+        gp.indicators = ind
+        gp.check_indicators()
+
+        assert len(gp.alertstore.alerts) == 1
+        assert gp.alertstore.alerts[0].event["name"] == "dalvik.vm.appimageformat"
+        assert f'"{patch_level}" is not a date' in caplog.text
+
+    def test_outdated_patch_level(self):
+        gp = GetProp()
+        gp.parse("[ro.build.version.security_patch]: [2021-05-01]\n")
+        gp.check_indicators()
+
+        assert len(gp.alertstore.alerts) == 1
+        assert "last update: 2021-05-01" in gp.alertstore.alerts[0].message
 
     def test_empty_values_and_invalid_lines(self):
         gp = GetProp()
