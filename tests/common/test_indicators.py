@@ -82,6 +82,19 @@ class TestIndicators:
         assert ind.check_file_path("/private/var/tmp/takePhotoCache") is None
         assert ind.check_file_path("/data/local/tmp/wdx/fs.db") is None
 
+    def test_check_file_path_sqlite_side_files(self):
+        ind = Indicators(log=logging)
+        collection = ind._new_collection(name="Test")
+        collection["file_paths"].append("/private/var/tmp/keychain-2.db")
+        ind.ioc_collections.append(collection)
+        # The files that SQLite keeps next to a database match the database.
+        assert ind.check_file_path("/private/var/tmp/keychain-2.db")
+        assert ind.check_file_path("/private/var/tmp/keychain-2.db-wal")
+        assert ind.check_file_path("/private/var/tmp/keychain-2.db-shm")
+        assert ind.check_file_path("/private/var/tmp/keychain-2.db-journal")
+        assert ind.check_file_path("/private/var/tmp/keychain-2.db-old") is None
+        assert ind.check_file_path("/private/var/tmp/keychain-2.dbs-wal") is None
+
     def test_check_url(self, indicator_file):
         ind = Indicators(log=logging)
         ind.load_indicators_files([indicator_file], load_default=False)
