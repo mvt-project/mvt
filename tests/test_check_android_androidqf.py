@@ -10,6 +10,7 @@ import os
 import shutil
 import tempfile
 import zipfile
+import zlib
 
 import pytest
 from click.testing import CliRunner
@@ -171,11 +172,12 @@ class TestCheckAndroidqfCommand:
     def test_log_timestamps_module_is_registered(self):
         assert AQFLogTimestamps in ANDROIDQF_MODULES
 
-    def test_check(self):
+    def test_check_without_bugreport(self, caplog):
         runner = CliRunner()
         path = os.path.join(get_artifact_folder(), "androidqf")
         result = runner.invoke(check_androidqf, [path])
         assert result.exit_code == 0
+        assert "no bugreport.zip found in AndroidQF data" in caplog.text
 
     def test_check_stores_nested_sms_urls(self, tmp_path):
         runner = CliRunner()
@@ -317,6 +319,80 @@ class TestCheckAndroidqfCommand:
         assert result.exit_code == 0
         del os.environ["MVT_ANDROID_BACKUP_PASSWORD"]
         settings.__init__()  # Reset settings
+
+    @pytest.mark.parametrize("use_zip", [False, True], ids=["folder", "zip"])
+    @pytest.mark.parametrize("empty", [True, False], ids=["empty", "truncated"])
+    def test_invalid_bugreport_keeps_other_results(
+        self, tmp_path, caplog, use_zip, empty
+    ):
+        path = tmp_path / "androidqf"
+        (path / "logs").mkdir(parents=True)
+        (path / "logs" / "example.txt").touch()
+        report = path / "bugreport.zip"
+        with zipfile.ZipFile(report, "w") as archive:
+            archive.writestr("dumpstate.txt", "example")
+        data = report.read_bytes()
+        (path / "hashes.csv").write_text(f"bugreport.zip,{'0' * 64}\n")
+        report.write_bytes(b"" if empty else data[: len(data) // 2])
+        if use_zip:
+            path = shutil.make_archive(str(path), "zip", path)
+
+        output = tmp_path / "results"
+        result = CliRunner().invoke(
+            check_androidqf, ["--output", str(output), str(path)]
+        )
+
+        assert result.exit_code == 0, result.output
+        warning = "Skipping bugreport modules: invalid bugreport.zip"
+        assert any(
+            level == logging.WARNING and warning in message
+            for _, level, message in caplog.record_tuples
+        )
+        assert 'SHA-256 mismatch for "bugreport.zip"' in caplog.text
+        assert "example.txt" in (output / "timeline.csv").read_text()
+        assert (output / "info.json").is_file()
+
+    @pytest.mark.parametrize("use_zip", [False, True], ids=["folder", "zip"])
+    @pytest.mark.parametrize(
+        "error",
+        [
+            PermissionError("permission denied"),
+            zlib.error("invalid block type"),
+        ],
+        ids=["permission", "deflate"],
+    )
+    def test_unreadable_bugreport_keeps_other_results(
+        self, tmp_path, caplog, mocker, use_zip, error
+    ):
+        path = tmp_path / "androidqf"
+        shutil.copytree(os.path.join(get_artifact_folder(), "androidqf"), path)
+        (path / "logs").mkdir()
+        (path / "logs" / "example.txt").touch()
+        with zipfile.ZipFile(path / "bugreport.zip", "w"):
+            pass
+        if use_zip:
+            path = shutil.make_archive(str(path), "zip", path)
+        mocker.patch.object(
+            CmdAndroidCheckAndroidQF, "load_bugreport", side_effect=error
+        )
+
+        output = tmp_path / "results"
+        result = CliRunner().invoke(
+            check_androidqf, ["--output", str(output), str(path)]
+        )
+
+        assert result.exit_code == 0, result.exception
+        (warning,) = [
+            message
+            for _, level, message in caplog.record_tuples
+            if level == logging.WARNING
+            and message.startswith("Skipping bugreport modules")
+        ]
+        assert "could not read bugreport.zip" in warning
+        assert str(error) in warning
+        assert "example.txt" in (output / "timeline.csv").read_text()
+        assert (output / "info.json").is_file()
+        assert json.loads((output / "sms.json").read_text())
 
     def test_check_malformed_backup_skips_backup_modules(self, tmp_path, caplog):
         path = tmp_path / "androidqf"
