@@ -56,7 +56,9 @@ class Filesystem(IOSExtraction):
             if "path" not in result:
                 continue
 
-            ioc_match = self.indicators.check_file_path(result["path"])
+            # The paths in the results are relative to the root of the dump, while
+            # indicators use absolute paths, such as "/private/var/tmp/file".
+            ioc_match = self.indicators.check_file_path("/" + result["path"])
             if ioc_match:
                 self.alertstore.high(
                     ioc_match.message,

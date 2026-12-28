@@ -4,6 +4,7 @@
 #   https://license.mvt.re/1.1/
 import logging
 import ntpath
+import os
 from types import SimpleNamespace
 
 from mvt.common.indicators import Indicators
@@ -11,7 +12,7 @@ from mvt.common.module import run_module
 from mvt.ios.modules.fs import filesystem
 from mvt.ios.modules.fs.filesystem import Filesystem
 
-from ..utils import get_ios_backup_folder
+from ..utils import get_artifact_folder, get_ios_backup_folder
 
 
 class TestFilesystem:
@@ -20,7 +21,7 @@ class TestFilesystem:
     ):
         m = Filesystem(target_path=r"C:\dump")
         m.indicators = indicators_factory(
-            file_paths=["matched/directory"], processes=["matched"]
+            file_paths=["/matched/directory"], processes=["matched"]
         )
         monkeypatch.setattr(
             filesystem,
@@ -62,3 +63,26 @@ class TestFilesystem:
         assert len(m.results) == 23
         assert len(m.timeline) == 23
         assert len(m.alertstore.alerts) == 1
+
+    def test_detection_of_file_paths(self, tmp_path):
+        for path in (
+            "private/var/tmp/hooker",
+            "private/var/tmp/UserEventAgent/payload",
+            "private/var/mobile/tmp/hooker",
+        ):
+            (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+            (tmp_path / path).touch()
+
+        m = Filesystem(target_path=str(tmp_path))
+        ind = Indicators(log=logging.getLogger())
+        ind.parse_stix2(os.path.join(get_artifact_folder(), "stix2", "cytrox.stix2"))
+        m.indicators = ind
+        run_module(m)
+
+        # The indicators are "/private/var/tmp/hooker" and
+        # "/private/var/tmp/UserEventAgent".
+        assert sorted(alert.event["path"] for alert in m.alertstore.alerts) == [
+            "private/var/tmp/UserEventAgent",
+            "private/var/tmp/UserEventAgent/payload",
+            "private/var/tmp/hooker",
+        ]
