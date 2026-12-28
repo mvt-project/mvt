@@ -4,6 +4,7 @@
 #   https://license.mvt.re/1.1/
 
 import atexit
+import builtins
 import io
 import logging
 import os
@@ -100,6 +101,19 @@ def windows_encoding(monkeypatch):
     monkeypatch.setattr(
         io, "text_encoding", lambda encoding, stacklevel=2: encoding or "cp1252"
     )
+
+
+@pytest.fixture()
+def windows_newlines(monkeypatch):
+    """Write "\\r\\n" for "\\n", as Windows does when a caller sets no newline."""
+    original_open = open
+
+    def windows_open(file, mode="r", *args, **kwargs):
+        if "w" in mode and "b" not in mode:
+            kwargs.setdefault("newline", "\r\n")
+        return original_open(file, mode, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "open", windows_open)
 
 
 @pytest.fixture()
