@@ -17,9 +17,10 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
       - run: |
           last=$(git describe --tags --abbrev=0 --match 'v*')
           if [ "$(git rev-list "$last..HEAD" --count)" = 0 ]; then
@@ -38,8 +39,9 @@ jobs:
     permissions:
       id-token: write # PyPI trusted publishing
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
       - uses: astral-sh/setup-uv@v10.0.0
       - run: uv build && uv publish

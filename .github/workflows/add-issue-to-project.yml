@@ -6,12 +6,14 @@ on:
       - opened
       - reopened
 
+permissions: {} # the project is updated with ADD_TO_PROJECT_PAT
+
 jobs:
   add-to-project:
     name: Add issue to project
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/add-to-project@v2
+      - uses: actions/add-to-project@v2.0.1
         with:
           # You can target a project in a different organization
           # to the issue
