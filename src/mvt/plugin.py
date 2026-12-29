@@ -38,13 +38,18 @@ from mvt.common.utils import (
     convert_unix_to_utc_datetime,
 )
 from mvt.common.version import MVT_VERSION
+from mvt.ios.artifact_provider import ArtifactProvider
 from mvt.ios.modules.base import IOSExtraction
+from mvt.ios.modules.correlation import ArtifactContext, CorrelationModule
 from mvt.ios.modules.sysdiagnose.base import SysdiagnoseExtraction
 
 __all__ = [
     # Classes a plugin subclasses.
     "MVTModule",
     "IOSExtraction",
+    "ArtifactProvider",
+    "ArtifactContext",
+    "CorrelationModule",
     "SysdiagnoseExtraction",
     "AndroidQFModule",
     "AndroidBackupModule",

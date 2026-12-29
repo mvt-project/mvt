@@ -326,6 +326,82 @@ def check_backup(
 
 
 # ==============================================================================
+# Command: check-artifacts
+# ==============================================================================
+@cli.command(
+    "check-artifacts",
+    help="Detect and analyze iOS acquisitions from the same device.",
+    context_settings=CONTEXT_SETTINGS,
+)
+@click.option(
+    "--iocs", "-i", type=click.Path(exists=True), multiple=True, help=HELP_MSG_IOC
+)
+@click.option(
+    "--output", "-o", type=click.Path(), help="New or empty output directory."
+)
+@click.option("--list-modules", "-l", is_flag=True, help=HELP_MSG_LIST_MODULES)
+@click.option(
+    "--correlation-module",
+    help="Run only this correlation module after all extraction modules.",
+)
+@click.option(
+    "--load-module",
+    type=click.Path(exists=True),
+    multiple=True,
+    help=HELP_MSG_LOAD_MODULE,
+)
+@click.option("--hashes", "-H", is_flag=True, help=HELP_MSG_HASHES)
+@click.option(
+    "--compress", is_flag=True, help="Compress streamed output where supported."
+)
+@click.option("--no-correlate", is_flag=True, help="Run extraction modules only.")
+@click.option("--verbose", "-v", is_flag=True, help=HELP_MSG_VERBOSE_COMMAND)
+@click.argument("PATHS", type=click.Path(exists=True), nargs=-1, required=True)
+@click.pass_context
+def check_artifacts(
+    ctx,
+    iocs,
+    output,
+    list_modules,
+    correlation_module,
+    load_module,
+    hashes,
+    compress,
+    no_correlate,
+    verbose,
+    paths,
+):
+    from .cmd_check_artifacts import CmdIOSCheckArtifacts
+
+    set_verbose_logging(verbose or _get_verbose(ctx))
+    if no_correlate and correlation_module:
+        raise click.UsageError(
+            "--no-correlate cannot be combined with --correlation-module"
+        )
+    try:
+        cmd = CmdIOSCheckArtifacts(
+            paths=paths,
+            results_path=None if list_modules else output,
+            ioc_files=iocs,
+            module_name=correlation_module,
+            module_options={"compress": compress},
+            hashes=hashes,
+            disable_version_check=_get_disable_flags(ctx)[0],
+            disable_indicator_check=_get_disable_flags(ctx)[1],
+            custom_modules=_load_custom_modules(load_module),
+            correlate=not no_correlate,
+        )
+        if list_modules:
+            cmd.list_modules()
+            return
+        cmd.run()
+    except (ValueError, OSError) as exc:
+        raise click.ClickException(str(exc)) from exc
+    cmd.show_alerts_brief()
+    cmd.show_support_message()
+
+
+# ==============================================================================
 # Command: check-fs
 # ==============================================================================
 @cli.command("check-fs", context_settings=CONTEXT_SETTINGS, help=HELP_MSG_CHECK_FS)
@@ -451,15 +527,7 @@ def check_sysdiagnose(
         custom_modules=custom_modules,
     )
 
-    # MVT's own module only records the device details; the checks come from
-    # custom modules, so a run without any must not look like a clean analysis.
-    if all(module in cmd.modules for module in cmd._available_modules()):
-        log.warning(
-            "No forensic sysdiagnose modules have been loaded: MVT's own "
-            "SysdiagnoseInfo module only records the device details. Install a "
-            "module package or load a module that declares supported_commands = "
-            '(("ios", "check-sysdiagnose"),) to check the sysdiagnose.'
-        )
+    cmd.warn_if_no_checks()
 
     if list_modules:
         cmd.list_modules()

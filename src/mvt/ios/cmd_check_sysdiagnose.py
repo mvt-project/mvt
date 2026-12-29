@@ -24,6 +24,8 @@ log = logging.getLogger(__name__)
 
 
 class CmdIOSCheckSysdiagnose(Command):
+    finish_on_error = True
+
     def __init__(
         self,
         target_path: Optional[str] = None,
@@ -76,6 +78,17 @@ class CmdIOSCheckSysdiagnose(Command):
         bug_type = self._parse_bugtype_header(data)
         if bug_type is not None:
             self.ips_files.append({"file_path": file_path, "bug_type": bug_type})
+
+    def warn_if_no_checks(self) -> None:
+        # MVT's own module only records the device details; the checks come from
+        # custom modules, so a run without any must not look like a clean analysis.
+        if all(module in self.modules for module in self._available_modules()):
+            self.log.warning(
+                "No forensic sysdiagnose modules have been loaded: MVT's own "
+                "SysdiagnoseInfo module only records the device details. Install a "
+                "module package or load a module that declares supported_commands = "
+                '(("ios", "check-sysdiagnose"),) to check the sysdiagnose.'
+            )
 
     def init(self) -> None:
         if not self.target_path:
