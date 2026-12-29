@@ -4,6 +4,7 @@
 #   https://license.mvt.re/1.1/
 
 import logging
+import plistlib
 import sqlite3
 from base64 import b64encode
 from typing import Optional
@@ -58,6 +59,26 @@ def _attributed_body_text(blob: bytes) -> str:
         return ""
 
     return text.decode("utf-8", errors="replace")
+
+
+def _edit_history(blob: bytes) -> list[dict]:
+    """Get the versions of an edited message from message_summary_info.
+
+    The value is a property list. For each edited part of the message, "ec" has
+    all versions of the text, from the original one to the current one.
+    """
+    try:
+        parts = plistlib.loads(blob).get("ec", {}).values()
+        return [
+            {
+                "isodate": convert_mactime_to_iso(version.get("d")),
+                "text": _attributed_body_text(version.get("t", b"")),
+            }
+            for versions in parts
+            for version in versions
+        ]
+    except Exception:
+        return []
 
 
 class SMS(IOSExtraction):
@@ -194,9 +215,12 @@ class SMS(IOSExtraction):
         for item in items:
             message = {}
             attributed_body = None
+            summary_info = None
             for index, value in enumerate(item):
                 if names[index] == "attributedBody":
                     attributed_body = value
+                elif names[index] == "message_summary_info":
+                    summary_info = value
 
                 # We base64 escape some of the attributes that could contain
                 # binary data.
@@ -227,6 +251,17 @@ class SMS(IOSExtraction):
 
             # Extract links from the SMS message.
             message_links = check_for_links(message.get("text", ""))
+
+            # The sender can edit a link out of a message, but the previous
+            # versions stay in the database.
+            history = _edit_history(summary_info) if summary_info else []
+            if history:
+                message["edit_history"] = history
+                for version in history:
+                    for link in check_for_links(version["text"]):
+                        if link not in message_links:
+                            message_links.append(link)
+
             message["links"] = message_links
             self.results.append(message)
 

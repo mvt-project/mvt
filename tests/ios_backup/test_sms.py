@@ -4,6 +4,7 @@
 #   https://license.mvt.re/1.1/
 
 import logging
+import plistlib
 import shutil
 import sqlite3
 from base64 import b64decode
@@ -162,6 +163,54 @@ class TestSMSModule:
         )
         assert m.results[0]["links"] == ["https://badbadbad.example.org/"]
         assert len(m.alertstore.alerts) == 1
+
+    def test_detection_of_a_link_removed_by_an_edit(self, indicator_file, tmp_path):
+        versions = ["Hello", "See https://badbadbad.example.org/", "Hello again"]
+        summary_info = plistlib.dumps(
+            {
+                "ec": {
+                    "0": [
+                        {
+                            "d": 700000000.5 + index,
+                            "t": HEADER + bytes([len(text)]) + text.encode() + b"\x86",
+                        }
+                        for index, text in enumerate(versions)
+                    ]
+                },
+                "ep": [0],
+                "otr": {"0": {"lo": 0, "le": 5}},
+            },
+            fmt=plistlib.FMT_BINARY,
+        )
+        db_path = _copy_of_sms_db(tmp_path)
+        conn = sqlite3.connect(db_path)
+        conn.execute(
+            "UPDATE message SET text = ?, message_summary_info = ?",
+            (versions[-1], summary_info),
+        )
+        conn.commit()
+        conn.close()
+
+        m = SMS(file_path=str(db_path))
+        m.indicators = Indicators(log=logging.getLogger())
+        m.indicators.parse_stix2(indicator_file)
+        m.indicators.ioc_collections[0]["domains"].append("badbadbad.example.org")
+        run_module(m)
+
+        (message,) = m.results
+        assert message["text"] == "Hello again"
+        assert [version["text"] for version in message["edit_history"]] == versions
+        assert message["edit_history"][0]["isodate"] == "2023-03-08 20:26:40.500000"
+        assert message["links"] == ["https://badbadbad.example.org/"]
+        assert len(m.alertstore.alerts) == 1
+
+    @pytest.mark.parametrize(
+        "summary_info",
+        [b"unknown", plistlib.dumps({"ust": True}), plistlib.dumps({"ec": {"0": [1]}})],
+        ids=["no-plist", "not-edited", "unknown-format"],
+    )
+    def test_message_without_edit_history(self, summary_info):
+        assert sms._edit_history(summary_info) == []
 
     def test_exact_url_indicator(self, indicators_factory, tmp_path):
         db_path = _copy_of_sms_db(tmp_path)
