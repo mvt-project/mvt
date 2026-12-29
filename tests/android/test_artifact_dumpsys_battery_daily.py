@@ -122,6 +122,42 @@ class TestDumpsysBatteryDailyArtifact:
         assert dba.results[0]["occurrences"] == 2
         assert dba.results[0]["period_start"] == "2026-01-10 01:02:03"
 
+    def test_current_period_package_changes_are_parsed(self):
+        # dumpsys prints the changes recorded since the last daily rollover
+        # under "Current start time", before the first "Daily from" block.
+        dba = DumpsysBatteryDailyArtifact()
+        dba.parse(
+            "Daily stats:\n"
+            "  Current start time: 2026-01-12-03-00-11\n"
+            "  Next min deadline: 2026-01-13-01-00-00\n"
+            "  Next max deadline: 2026-01-13-03-00-00\n"
+            "  Current daily discharge step durations:\n"
+            "    #0: +3h32m16s12ms to 96 (power-save-off)\n"
+            "      Discharge total time: 14d 17h 46m 41s 200ms  (from 1 steps)\n"
+            "    Package changes:\n"
+            "      Update com.example.app vers=12\n"
+            "      Update com.example.removed vers=0\n"
+            "  Daily from 2026-01-11-03-00-05 to 2026-01-12-03-00-11:\n"
+            "    Package changes:\n"
+            "      Update com.example.app vers=11\n"
+        )
+
+        assert [
+            (r["package_name"], r["version_code"], r["period_start"], r["period_end"])
+            for r in dba.results
+        ] == [
+            ("com.example.app", 12, "2026-01-12 03:00:11", None),
+            ("com.example.removed", 0, "2026-01-12 03:00:11", None),
+            ("com.example.app", 11, "2026-01-11 03:00:05", "2026-01-12 03:00:11"),
+        ]
+
+        assert len(dba.alertstore.alerts) == 1
+        uninstall_alert = dba.alertstore.alerts[0]
+        assert uninstall_alert.message == (
+            "Detected uninstall of package com.example.removed (vers 0)"
+        )
+        assert uninstall_alert.event_time == "2026-01-12 03:00:11"
+
     def test_reinstall_after_uninstall_is_not_reported_as_downgrade(self):
         dba = DumpsysBatteryDailyArtifact()
         dba.parse(
