@@ -1,0 +1,32 @@
+name: ty
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  ty_py3:
+    name: ty check
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+      - name: Setup Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.0.0
+        with:
+          enable-cache: true
+      - name: Install Dependencies
+        run: |
+          uv sync --locked --group dev
+      - name: ty
+        # Advisory until existing diagnostics have been reviewed.
+        continue-on-error: true
+        env:
+          TY_OUTPUT_FORMAT: github
+        run: |
+          make ty
