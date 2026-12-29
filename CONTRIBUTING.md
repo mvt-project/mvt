@@ -57,6 +57,15 @@ Follow [PEP 8 guidelines](https://peps.python.org/pep-0008/) for indentation and
 
 Please check your code before opening a pull request by running `make ruff`
 
+## GitHub Actions workflows
+
+The commits of the actions used in `.github/workflows` are recorded in `actions.lock`. After adding a workflow or changing a `uses:` line, update the file with the `gh actions-lock` extension of the [GitHub CLI](https://cli.github.com/) and commit it with your change:
+
+```bash
+gh extension install github/gh-actions-lock
+gh actions-lock
+```
+
 
 ## Community and support
 
