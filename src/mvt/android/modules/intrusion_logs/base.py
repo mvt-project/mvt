@@ -118,7 +118,7 @@ class IntrusionLogsModule(MVTModule):
                 with zipfile.ZipFile(path) as z:
                     self._walk_zip(z)
             except zipfile.BadZipFile:
-                self.log.debug("Skipping invalid zip: %s", path)
+                self.log.warning("Skipping invalid zip: %s", path)
             return
 
         self.log.debug("Skipping unsupported source: %s", source)
@@ -150,15 +150,23 @@ class IntrusionLogsModule(MVTModule):
                 continue
 
             name = info.filename
-            with zf.open(info) as f:
-                data = f.read()
+            # A damaged entry must not hide the logs stored after it.
+            try:
+                with zf.open(info) as f:
+                    data = f.read()
 
-            if name.lower().endswith(".txt"):
-                self.il_files.append((f"{prefix}{name}", data.decode(errors="ignore")))
+                if name.lower().endswith(".txt"):
+                    self.il_files.append(
+                        (f"{prefix}{name}", data.decode(errors="ignore"))
+                    )
 
-            elif name.lower().endswith(".zip"):
-                with zipfile.ZipFile(io.BytesIO(data)) as inner:
-                    self._walk_zip(inner, prefix=f"{prefix}{name}::")
+                elif name.lower().endswith(".zip"):
+                    with zipfile.ZipFile(io.BytesIO(data)) as inner:
+                        self._walk_zip(inner, prefix=f"{prefix}{name}::")
+            except Exception as exc:
+                self.log.warning(
+                    "Skipping damaged zip entry %s%s: %s", prefix, name, exc
+                )
 
     # ------------------------------------------------------------------
     # Single-pass loader (used by the command layer)
