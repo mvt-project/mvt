@@ -47,11 +47,20 @@ class TestBackupModule:
             },
         ]
 
-    def test_check_stored_messages(self, tmp_path, indicators_factory):
+    @pytest.mark.parametrize(
+        "stored_fields",
+        [
+            {"links": ["https://suspicious.example.org/"]},
+            {"links": []},
+            {"links": None},
+            {},
+        ],
+    )
+    def test_check_stored_messages(self, tmp_path, indicators_factory, stored_fields):
         messages = [
             {
                 "body": "See https://suspicious.example.org/",
-                "links": ["https://suspicious.example.org/"],
+                **stored_fields,
             }
         ]
         json_path = tmp_path / "sms.json"

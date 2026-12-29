@@ -42,8 +42,8 @@ class SMS(BackupModule):
                 continue
 
             message_links = message.get("links", [])
-            if message_links == []:
-                message_links = check_for_links(message.get("text", ""))
+            if not message_links:
+                message_links = check_for_links(message.get("body") or "")
 
             messages.append(message)
             url_batches.append(message_links)
