@@ -6,6 +6,8 @@ on:
       - opened
       - reopened
 
+permissions: {} # the project is updated with ADD_TO_PROJECT_PAT
+
 jobs:
   add-to-project:
     name: Add issue to project

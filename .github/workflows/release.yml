@@ -20,6 +20,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+          persist-credentials: false
       - run: |
           last=$(git describe --tags --abbrev=0 --match 'v*')
           if [ "$(git rev-list "$last..HEAD" --count)" = 0 ]; then
@@ -41,5 +42,6 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+          persist-credentials: false
       - uses: astral-sh/setup-uv@v10.0.0
       - run: uv build && uv publish
