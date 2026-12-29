@@ -71,3 +71,32 @@ class TestAndroidqfFilesAnalysis:
         run_module(m)
 
         assert [result["modified_time"] for result in m.results] == [expected]
+
+    def test_frida_files(self, tmp_path, indicators_factory):
+        times = dict.fromkeys(["access_time", "changed_time", "modified_time"], 0)
+        paths = {
+            "/data/local/tmp/frida-server-17.32.3-android-x86_64": "-rwxr-xr-x",
+            "/data/local/tmp/frida-helper-c26e9efd73f54eac.dex": "-rw-r--r--",
+            "/data/local/tmp/other-tool": "-rwxr-xr-x",
+            "/sdcard/Download/libfrida-gadget.so": "-rw-rw----",
+            "/sdcard/frida-notes/readme.txt": "-rw-rw----",
+        }
+        files = [
+            {"path": path, "mode": mode, "context": "", **times}
+            for path, mode in paths.items()
+        ]
+        (tmp_path / "files.json").write_text(json.dumps(files))
+        m = AQFFiles(target_path=str(tmp_path))
+        m.from_dir(tmp_path.parent.as_posix(), [f"{tmp_path.name}/files.json"])
+        m.indicators = indicators_factory()
+        run_module(m)
+
+        alerts = {
+            alert.event["path"]: alert.level.name for alert in m.alertstore.alerts
+        }
+        assert alerts == {
+            "/data/local/tmp/frida-server-17.32.3-android-x86_64": "MEDIUM",
+            "/data/local/tmp/frida-helper-c26e9efd73f54eac.dex": "MEDIUM",
+            "/data/local/tmp/other-tool": "HIGH",
+            "/sdcard/Download/libfrida-gadget.so": "MEDIUM",
+        }

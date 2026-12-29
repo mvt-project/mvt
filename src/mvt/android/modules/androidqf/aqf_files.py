@@ -22,6 +22,18 @@ SUSPICIOUS_PATHS = [
     "/data/local/tmp/",
 ]
 
+# Default names of the Frida binaries published for Android, of the gadget
+# library once it is bundled in an app, and of the helper that frida-server
+# writes next to itself (frida-helper-<hash>.dex). A renamed copy is not found.
+FRIDA_FILE_PREFIXES = (
+    "frida-server",
+    "frida-gadget",
+    "frida-helper",
+    "frida-inject",
+    "frida-portal",
+    "libfrida-gadget",
+)
+
 
 class AQFFiles(AndroidQFModule):
     """
@@ -79,6 +91,11 @@ class AQFFiles(AndroidQFModule):
     def file_is_executable(self, mode_string):
         return "x" in mode_string
 
+    @staticmethod
+    def file_is_frida(path: str) -> bool:
+        file_name = path.rsplit("/", 1)[-1].lower()
+        return file_name.startswith(FRIDA_FILE_PREFIXES)
+
     def check_indicators(self) -> None:
         if not self.indicators:
             return
@@ -98,14 +115,26 @@ class AQFFiles(AndroidQFModule):
             if result["path"] == "/data/local/tmp/collector":
                 continue
 
-            for suspicious_path in SUSPICIOUS_PATHS:
-                if result["path"].startswith(suspicious_path):
-                    file_type = ""
-                    if self.file_is_executable(result["mode"]):
-                        file_type = "executable "
+            if self.file_is_frida(result["path"]):
+                # Frida is also used by researchers on their own devices, so
+                # this is reported as medium instead of the suspicious path.
+                self.alertstore.medium(
+                    f'Found Frida file "{result["path"]}", which can be used '
+                    "to inspect and change apps while they run",
+                    result.get("modified_time") or "",
+                    result,
+                )
+            else:
+                for suspicious_path in SUSPICIOUS_PATHS:
+                    if result["path"].startswith(suspicious_path):
+                        file_type = ""
+                        if self.file_is_executable(result["mode"]):
+                            file_type = "executable "
 
-                    msg = f'Found {file_type}file at suspicious path "{result["path"]}"'
-                    self.alertstore.high(msg, result.get("modified_time") or "", result)
+                        msg = f'Found {file_type}file at suspicious path "{result["path"]}"'
+                        self.alertstore.high(
+                            msg, result.get("modified_time") or "", result
+                        )
 
             for hash_key in ("sha256", "sha1", "md5"):
                 file_hash = result.get(hash_key, "")
