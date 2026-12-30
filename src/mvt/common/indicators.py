@@ -681,9 +681,10 @@ class Indicators:
             return ioc_match
 
         for ioc in self.get_iocs("file_paths"):
-            # Strip any trailing slash from indicator paths to match
-            # directories.
-            if file_path.startswith(ioc.value.rstrip("/")):
+            # Match the path itself and everything below it, but not other paths
+            # which only start with the same characters, such as "file.bak".
+            ioc_path = ioc.value.rstrip("/")
+            if file_path == ioc_path or file_path.startswith(ioc_path + "/"):
                 return IndicatorMatch(
                     ioc=ioc,
                     message=f'Found a known suspicious file path "{file_path}" matching indicators form "{ioc.name}"',
