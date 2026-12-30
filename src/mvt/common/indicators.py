@@ -622,6 +622,7 @@ class Indicators:
 
         return None
 
+    @lru_cache(maxsize=None)
     def check_email(self, email: str) -> Optional[IndicatorMatch]:
         """Check the provided email against the list of email indicators.
 

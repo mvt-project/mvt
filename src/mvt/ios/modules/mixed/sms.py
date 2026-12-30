@@ -131,6 +131,20 @@ class SMS(IOSExtraction):
         if not self.indicators:
             return
 
+        for result in self.results:
+            # iMessage accounts can be email addresses.
+            ioc_match = self.indicators.check_email(result.get("phone_number") or "")
+            if ioc_match:
+                message = ioc_match.message
+                if result.get("direction"):
+                    message += f" ({result['direction']} message)"
+                self.alertstore.critical(
+                    message,
+                    result.get("isodate") or "",
+                    result,
+                    matched_indicator=ioc_match.ioc,
+                )
+
         url_batches = []
         for result in self.results:
             message_links = result.get("links", [])

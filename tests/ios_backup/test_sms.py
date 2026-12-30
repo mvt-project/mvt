@@ -75,6 +75,29 @@ class TestSMSModule:
         run_module(m)
         assert len(m.alertstore.alerts) == 1
 
+    @pytest.mark.parametrize("is_from_me, direction", [(0, "received"), (1, "sent")])
+    def test_detection_of_other_party(
+        self, tmp_path, indicators_factory, is_from_me, direction
+    ):
+        db_path = _copy_of_sms_db(tmp_path)
+        conn = sqlite3.connect(db_path)
+        conn.execute("UPDATE handle SET id = 'Attacker@example.com'")
+        conn.execute("UPDATE message SET is_from_me = ?", (is_from_me,))
+        conn.commit()
+        conn.close()
+
+        m = SMS(file_path=str(db_path))
+        m.indicators = indicators_factory(emails=["attacker@example.com"])
+        run_module(m)
+
+        # The link in the message matches an indicator of its own.
+        alert, link_alert = m.alertstore.alerts
+        assert link_alert.matched_indicator.value == "example.org"
+        assert alert.level == AlertLevel.CRITICAL
+        assert alert.matched_indicator.value == "attacker@example.com"
+        assert alert.message.endswith(f"({direction} message)")
+        assert alert.event_time == "2019-08-29 23:13:30.000000"
+
     def test_detection_batches_urls_and_preserves_event(self, indicator_file, mocker):
         results = [
             {

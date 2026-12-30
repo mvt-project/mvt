@@ -3,8 +3,14 @@
 # Use of this software is governed by the MVT License 1.1 that can be found at
 #   https://license.mvt.re/1.1/
 
+import shutil
+import sqlite3
+
+import pytest
+
+from mvt.common.alerts import AlertLevel
 from mvt.common.module import run_module
-from mvt.ios.modules.mixed.interactionc import InteractionC
+from mvt.ios.modules.mixed.interactionc import INTERACTIONC_BACKUP_IDS, InteractionC
 from mvt.ios.modules.mixed.whatsapp_contacts import WhatsappContacts
 
 from ..utils import get_ios_backup_folder
@@ -103,3 +109,115 @@ class TestInteractionCModule:
             "[net.whatsapp.WhatsApp] OUTGOING from local user to "
             "+14155550100" in events
         )
+
+    @staticmethod
+    def _run_on_changed_db(tmp_path, indicators, statements):
+        db_path = tmp_path / "interactionC.db"
+        backup_id = INTERACTIONC_BACKUP_IDS[0]
+        shutil.copy(f"{get_ios_backup_folder()}/{backup_id[:2]}/{backup_id}", db_path)
+        conn = sqlite3.connect(db_path)
+        for statement in statements:
+            conn.execute(statement)
+        conn.commit()
+        conn.close()
+
+        m = InteractionC(file_path=str(db_path))
+        m.indicators = indicators
+        run_module(m)
+        return m
+
+    @pytest.mark.parametrize(
+        "statements, event_time, direction",
+        [
+            (
+                [
+                    "UPDATE ZCONTACTS SET ZIDENTIFIER = 'attacker@example.com' "
+                    "WHERE ZIDENTIFIER = '+14155550101'"
+                ],
+                "2025-09-10 12:26:40.000000",
+                "incoming",
+            ),
+            (
+                [
+                    "UPDATE ZCONTACTS SET ZIDENTIFIER = 'attacker@example.com' "
+                    "WHERE ZIDENTIFIER = '+14155550100'"
+                ],
+                "2025-09-09 08:40:00.000000",
+                "outgoing",
+            ),
+            (
+                [
+                    "DELETE FROM Z_2INTERACTIONRECIPIENT",
+                    "UPDATE ZINTERACTIONS SET ZDOMAINIDENTIFIER = "
+                    "'attacker@example.com' WHERE ZDIRECTION = 1",
+                ],
+                "2025-09-09 08:40:00.000000",
+                "outgoing",
+            ),
+            (
+                # Messages prefixes the address, and can leave out the sender.
+                [
+                    "UPDATE ZINTERACTIONS SET ZSENDER = NULL, ZDOMAINIDENTIFIER = "
+                    "'iMessage;-;attacker@example.com' "
+                    "WHERE ZBUNDLEID = 'com.apple.MobileSMS'"
+                ],
+                "2025-09-10 12:26:40.000000",
+                "incoming",
+            ),
+        ],
+        ids=["sender", "recipient", "chat-peer", "imessage-chat-peer"],
+    )
+    def test_detection_of_contact(
+        self, tmp_path, indicators_factory, statements, event_time, direction
+    ):
+        indicators = indicators_factory(emails=["attacker@example.com"])
+        m = self._run_on_changed_db(tmp_path, indicators, statements)
+
+        (alert,) = m.alertstore.alerts
+        assert alert.message.endswith(f"({direction} interaction)")
+        assert alert.level == AlertLevel.CRITICAL
+        assert alert.matched_indicator.value == "attacker@example.com"
+        assert alert.event_time == event_time
+
+    def test_one_alert_for_each_interaction_and_address(
+        self, tmp_path, indicators_factory
+    ):
+        # The query returns a row for each recipient and attachment.
+        statements = [
+            "UPDATE ZCONTACTS SET ZIDENTIFIER = 'attacker@example.com' "
+            "WHERE ZIDENTIFIER = '+14155550101'",
+            "INSERT INTO ZCONTACTS (Z_PK, ZIDENTIFIER) VALUES "
+            "(901, 'a@example.com'), (902, 'b@example.com'), (903, 'other@example.com')",
+            "INSERT INTO ZATTACHMENT (Z_PK, ZUTI) VALUES (901, 'x'), (902, 'y')",
+            # A second message from the same sender.
+            "INSERT INTO ZINTERACTIONS (Z_PK, ZSENDER, ZSTARTDATE, ZBUNDLEID, ZDIRECTION) "
+            "SELECT 900, ZSENDER, ZSTARTDATE + 60, ZBUNDLEID, ZDIRECTION "
+            "FROM ZINTERACTIONS WHERE ZBUNDLEID = 'com.apple.MobileSMS'",
+            "INSERT INTO Z_1INTERACTIONS (Z_1ATTACHMENTS, Z_3INTERACTIONS) "
+            "VALUES (901, 900), (902, 900)",
+            "INSERT INTO Z_2INTERACTIONRECIPIENT (Z_2RECIPIENTS, Z_3INTERACTIONRECIPIENT) "
+            "VALUES (901, 900), (902, 900), (903, 900)",
+        ]
+        indicators = indicators_factory(
+            emails=["attacker@example.com", "other@example.com"]
+        )
+        m = self._run_on_changed_db(tmp_path, indicators, statements)
+
+        assert sum(result["table_id"] == 900 for result in m.results) == 6
+        alerts = sorted(
+            (alert.event["table_id"] == 900, alert.matched_indicator.value)
+            for alert in m.alertstore.alerts
+        )
+        assert alerts == [
+            (False, "attacker@example.com"),
+            (True, "attacker@example.com"),
+            (True, "other@example.com"),
+        ]
+
+    def test_no_detection(self, indicators_factory):
+        m = InteractionC(target_path=get_ios_backup_folder())
+        m.indicators = indicators_factory(emails=["attacker@example.com"])
+        run_module(m)
+
+        assert len(m.results) == 3
+        assert m.alertstore.alerts == []
