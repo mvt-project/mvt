@@ -4,13 +4,17 @@
 #   https://license.mvt.re/1.1/
 
 import hashlib
+import logging
 import os
 import plistlib
 import shutil
 import sqlite3
 
+import pytest
+
 from mvt.ios.modules.base import IOSExtraction
 from mvt.ios.modules.fs.analytics import Analytics
+from mvt.ios.modules.mixed.safari_history import SafariHistory
 
 
 def _sha256(path):
@@ -63,3 +67,80 @@ def test_analytics_skips_empty_rows_and_continues(tmp_path):
 
     assert len(module.results) == 1
     assert module.results[0]["event"] == "valid"
+
+
+HISTORY = ("HomeDomain", "Library/Safari/History.db")
+
+
+def _file_id(domain, relative_path):
+    return hashlib.sha1(f"{domain}-{relative_path}".encode()).hexdigest()
+
+
+@pytest.fixture
+def wal_backup(tmp_path):
+    """A backup of a Safari history with a visit which is only in the -wal file."""
+    live_path = tmp_path / "live.db"
+    conn = sqlite3.connect(live_path)
+    conn.execute("PRAGMA journal_mode=WAL;")
+    conn.execute("PRAGMA wal_autocheckpoint=0;")
+    conn.executescript(
+        """
+        CREATE TABLE history_items (id INTEGER PRIMARY KEY, url TEXT);
+        CREATE TABLE history_visits (
+            id INTEGER PRIMARY KEY, history_item INTEGER, visit_time REAL,
+            redirect_source INTEGER, redirect_destination INTEGER
+        );
+        INSERT INTO history_items VALUES (1, 'https://old.example/');
+        INSERT INTO history_visits VALUES (1, 1, 700000000, NULL, NULL);
+        """
+    )
+    conn.execute("PRAGMA wal_checkpoint(TRUNCATE);")
+    conn.execute("INSERT INTO history_items VALUES (2, 'https://new.example/');")
+    conn.execute("INSERT INTO history_visits VALUES (2, 2, 700000100, NULL, NULL);")
+    conn.commit()
+
+    backup = tmp_path / "backup"
+    backup.mkdir()
+    manifest = sqlite3.connect(backup / "Manifest.db")
+    manifest.execute(
+        "CREATE TABLE Files (fileID TEXT PRIMARY KEY, domain TEXT, "
+        "relativePath TEXT, flags INTEGER, file BLOB);"
+    )
+    domain, relative_path = HISTORY
+    for suffix in ("", "-wal", "-shm"):
+        file_id = _file_id(domain, relative_path + suffix)
+        manifest.execute(
+            "INSERT INTO Files VALUES (?, ?, ?, 1, NULL);",
+            (file_id, domain, relative_path + suffix),
+        )
+        (backup / file_id[:2]).mkdir(exist_ok=True)
+        shutil.copy2(f"{live_path}{suffix}", backup / file_id[:2] / file_id)
+    manifest.commit()
+    manifest.close()
+    conn.close()
+    return backup
+
+
+def _safari_urls(backup):
+    module = SafariHistory(target_path=str(backup))
+    module.is_backup = True
+    module.run()
+    return [result["url"] for result in module.results]
+
+
+def test_backup_wal_is_read_without_modifying_evidence(wal_backup):
+    before = {p: _sha256(p) for p in wal_backup.rglob("*") if p.is_file()}
+
+    assert _safari_urls(wal_backup) == ["https://old.example/", "https://new.example/"]
+
+    assert {p: _sha256(p) for p in wal_backup.rglob("*") if p.is_file()} == before
+
+
+def test_missing_backup_wal_is_reported(wal_backup, caplog):
+    wal_id = _file_id(HISTORY[0], HISTORY[1] + "-wal")
+    (wal_backup / wal_id[:2] / wal_id).unlink()
+
+    with caplog.at_level(logging.WARNING):
+        assert _safari_urls(wal_backup) == ["https://old.example/"]
+
+    assert wal_id in caplog.text
