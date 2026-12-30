@@ -398,11 +398,11 @@ class InteractionC(IOSExtraction):
         alerted = set()
         for index, result in enumerate(self.results):
             interaction = result.get("table_id") or ("row", index)
-            # The domain identifier is the chat peer if there is no recipient.
+            # The domain identifier can be the only field with the chat peer.
+            # Messages stores it as "iMessage;-;<address>".
             for party in ("sender", "recipient", "domain"):
-                ioc_match = self.indicators.check_email(
-                    result.get(f"{party}_identifier") or ""
-                )
+                identifier = str(result.get(f"{party}_identifier") or "")
+                ioc_match = self.indicators.check_email(identifier.split(";")[-1])
                 if not ioc_match or (interaction, ioc_match.ioc.value) in alerted:
                     continue
 

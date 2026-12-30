@@ -154,8 +154,18 @@ class TestInteractionCModule:
                 "2025-09-09 08:40:00.000000",
                 "outgoing",
             ),
+            (
+                # Messages prefixes the address, and can leave out the sender.
+                [
+                    "UPDATE ZINTERACTIONS SET ZSENDER = NULL, ZDOMAINIDENTIFIER = "
+                    "'iMessage;-;attacker@example.com' "
+                    "WHERE ZBUNDLEID = 'com.apple.MobileSMS'"
+                ],
+                "2025-09-10 12:26:40.000000",
+                "incoming",
+            ),
         ],
-        ids=["sender", "recipient", "chat-peer"],
+        ids=["sender", "recipient", "chat-peer", "imessage-chat-peer"],
     )
     def test_detection_of_contact(
         self, tmp_path, indicators_factory, statements, event_time, direction
