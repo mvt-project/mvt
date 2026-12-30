@@ -370,6 +370,30 @@ class TestIndicators:
             "https://t.co/nested",
         }
 
+    @pytest.mark.parametrize(
+        "indicator", ["/private/var/tmp/hooker", "/private/var/tmp/hooker/"]
+    )
+    @pytest.mark.parametrize(
+        "file_path, matches",
+        [
+            ("/private/var/tmp/hooker", True),
+            ("/private/var/tmp/hooker/", True),
+            ("/private/var/tmp/hooker/payload", True),
+            ("/private/var/tmp/hooker.bak", False),
+            ("/private/var/tmp/hookers/payload", False),
+            ("/private/var/tmp", False),
+            ("/other/private/var/tmp/hooker", False),
+        ],
+    )
+    def test_check_file_path(self, indicators_factory, indicator, file_path, matches):
+        ind = indicators_factory(file_paths=[indicator])
+
+        ioc_match = ind.check_file_path(file_path)
+
+        assert (ioc_match is not None) == matches
+        if ioc_match:
+            assert ioc_match.ioc.value == indicator
+
     def test_check_file_hash(self, indicator_file):
         ind = Indicators(log=logging)
         ind.load_indicators_files([indicator_file], load_default=False)
