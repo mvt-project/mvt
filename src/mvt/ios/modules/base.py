@@ -6,9 +6,11 @@
 import glob
 import logging
 import os
+import re
 import shutil
 import sqlite3
 import tempfile
+from contextlib import closing
 from pathlib import Path
 from typing import Iterator, Optional, Union
 
@@ -18,6 +20,8 @@ from mvt.common.module import (
     ModuleResults,
     MVTModule,
 )
+
+BACKUP_FILE_ID = re.compile(r"[0-9a-f]{40}")
 
 
 class TemporarySQLiteConnection(sqlite3.Connection):
@@ -59,18 +63,73 @@ class IOSExtraction(MVTModule):
         self.is_backup = False
         self.is_fs_dump = False
 
+    def _find_sqlite_sidecars(self, file_path: str) -> dict[str, str]:
+        """Find the `-wal` and `-shm` files of a database.
+
+        They are normally next to the database. In a backup each file is stored
+        under its own file ID instead, so they are looked up in Manifest.db.
+
+        :returns: The paths of the files which exist, by suffix.
+        """
+        sidecars = {
+            suffix: file_path + suffix
+            for suffix in ("-wal", "-shm")
+            if os.path.isfile(file_path + suffix)
+        }
+        file_id = os.path.basename(file_path)
+        if sidecars or not self.target_path or not BACKUP_FILE_ID.fullmatch(file_id):
+            return sidecars
+
+        manifest_db_path = os.path.join(self.target_path, "Manifest.db")
+        if not os.path.isfile(manifest_db_path):
+            return sidecars
+
+        try:
+            with closing(self._open_sqlite_db(manifest_db_path)) as conn:
+                rows = conn.execute(
+                    """
+                    SELECT substr(sidecar.relativePath, -4), sidecar.fileID
+                    FROM Files AS db JOIN Files AS sidecar
+                    ON sidecar.domain = db.domain AND sidecar.relativePath
+                    IN (db.relativePath || '-wal', db.relativePath || '-shm')
+                    WHERE db.fileID = ?;
+                    """,
+                    (file_id,),
+                ).fetchall()
+        except sqlite3.Error as exc:
+            self.log.warning(
+                "Unable to look up the -wal file of %s in Manifest.db, recent "
+                "records might be missing: %s",
+                file_path,
+                exc,
+            )
+            return sidecars
+
+        for suffix, sidecar_id in rows:
+            sidecar_path = self._get_backup_file_from_id(sidecar_id)
+            if sidecar_path:
+                sidecars[suffix] = sidecar_path
+            elif suffix == "-wal":
+                self.log.warning(
+                    "The -wal file %s of database %s is not in the backup folder, "
+                    "recent records might be missing",
+                    sidecar_id,
+                    file_path,
+                )
+
+        return sidecars
+
     def _open_sqlite_db(self, file_path: str) -> sqlite3.Connection:
-        if not os.path.isfile(file_path + "-wal"):
+        sidecars = self._find_sqlite_sidecars(file_path)
+        if "-wal" not in sidecars:
             uri = Path(file_path).resolve().as_uri() + "?mode=ro&immutable=1"
             return sqlite3.connect(uri, uri=True)
 
         temporary_directory = tempfile.TemporaryDirectory(prefix="mvt_sqlite_")
         temporary_path = Path(temporary_directory.name) / Path(file_path).name
         shutil.copy2(file_path, temporary_path)
-        for suffix in ("-wal", "-shm"):
-            sidecar = Path(file_path + suffix)
-            if sidecar.is_file():
-                shutil.copy2(sidecar, Path(str(temporary_path) + suffix))
+        for suffix, sidecar in sidecars.items():
+            shutil.copy2(sidecar, str(temporary_path) + suffix)
 
         try:
             conn = sqlite3.connect(
