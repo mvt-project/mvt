@@ -182,6 +182,8 @@ This JSON file is created by mvt-ios' `Shortcuts` module. The module extracts re
 
 This JSON file is created by mvt-ios' `InteractionC` module. The module extracts records from a SQLite database located at */private/var/mobile/Library/CoreDuet/People/interactionC.db*, which contains details about user interactions with installed apps.
 
+If indicators are provided through the command-line, they are checked against the bundle IDs of the apps. Any matches are stored in *interaction_c_detected.json*.
+
 ---
 
 ### `locationd_clients.json`

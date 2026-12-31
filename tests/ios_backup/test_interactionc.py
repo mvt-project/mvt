@@ -3,6 +3,8 @@
 # Use of this software is governed by the MVT License 1.1 that can be found at
 #   https://license.mvt.re/1.1/
 
+import pytest
+
 from mvt.common.module import run_module
 from mvt.ios.modules.mixed.interactionc import InteractionC
 from mvt.ios.modules.mixed.whatsapp_contacts import WhatsappContacts
@@ -103,3 +105,53 @@ class TestInteractionCModule:
             "[net.whatsapp.WhatsApp] OUTGOING from local user to "
             "+14155550100" in events
         )
+
+    def test_detection_of_app_id(self, indicators_factory):
+        m = InteractionC(target_path=get_ios_backup_folder())
+        m.indicators = indicators_factory(app_ids=["com.apple.MobileSMS"])
+        run_module(m)
+
+        assert [alert.event["bundle_id"] for alert in m.alertstore.alerts] == [
+            "com.apple.MobileSMS"
+        ]
+        assert m.alertstore.alerts[0].event_time == "2025-09-10 12:26:40.000000"
+
+    @pytest.mark.parametrize("ioc_type", ["processes", "app_ids"])
+    @pytest.mark.parametrize("field", ["bundle_id", "target_bundle_id"])
+    def test_detection_of_bundle_ids(self, indicators_factory, ioc_type, field):
+        m = InteractionC()
+        m.indicators = indicators_factory(**{ioc_type: ["com.example.implant"]})
+        clean = {"bundle_id": "com.example.app", "target_bundle_id": None}
+        m.results = [
+            {**clean, "start_date": "2021-03-05 12:00:00.000000"},
+            {
+                **clean,
+                field: "com.example.implant",
+                "start_date": "2021-03-06 12:00:00.000000",
+            },
+            # Older databases have no target bundle ID and can lack the date.
+            {"bundle_id": "com.example.implant", "start_date": None},
+        ]
+
+        m.check_indicators()
+
+        assert [alert.event_time for alert in m.alertstore.alerts] == [
+            "2021-03-06 12:00:00.000000",
+            "",
+        ]
+        assert m.alertstore.alerts[0].event[field] == "com.example.implant"
+
+    def test_one_alert_per_record(self, indicators_factory):
+        m = InteractionC()
+        m.indicators = indicators_factory(app_ids=["com.example.implant"])
+        m.results = [
+            {
+                "bundle_id": "com.example.implant",
+                "target_bundle_id": "com.example.implant",
+                "start_date": "2021-03-06 12:00:00.000000",
+            }
+        ]
+
+        m.check_indicators()
+
+        assert len(m.alertstore.alerts) == 1
