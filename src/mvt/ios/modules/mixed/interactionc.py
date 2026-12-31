@@ -499,6 +499,30 @@ class InteractionC(IOSExtraction):
                 entry[f"{prefix}_resolved_phone_number"] = phone
                 entry[f"{prefix}_resolved_name"] = name
 
+    def check_indicators(self) -> None:
+        if not self.indicators:
+            return
+
+        for result in self.results:
+            # The app that recorded the interaction and the app it was
+            # shared with, both as bundle IDs.
+            for key in ("bundle_id", "target_bundle_id"):
+                bundle_id = result.get(key)
+                if not bundle_id:
+                    continue
+
+                ioc_match = self.indicators.check_process(
+                    bundle_id
+                ) or self.indicators.check_app_id(bundle_id)
+                if ioc_match:
+                    self.alertstore.critical(
+                        ioc_match.message,
+                        result.get("start_date") or "",
+                        result,
+                        matched_indicator=ioc_match.ioc,
+                    )
+                    break
+
     def run(self) -> None:
         self._find_ios_database(
             backup_ids=INTERACTIONC_BACKUP_IDS, root_paths=INTERACTIONC_ROOT_PATHS

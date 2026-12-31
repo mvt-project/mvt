@@ -94,7 +94,10 @@ class TCC(IOSExtraction):
             return
 
         for result in self.results:
-            ioc_match = self.indicators.check_process(result["client"])
+            # The client is a bundle ID or the path of a program.
+            ioc_match = self.indicators.check_process(
+                result["client"]
+            ) or self.indicators.check_app_id(result["client"])
             if ioc_match:
                 self.alertstore.critical(
                     ioc_match.message,

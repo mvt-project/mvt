@@ -342,7 +342,9 @@ class NetBase(IOSExtraction):
             if not result["proc_id"]:
                 continue
 
-            ioc_match = self.indicators.check_process(proc_name)
+            ioc_match = self.indicators.check_process(
+                proc_name
+            ) or self.indicators.check_app_id(result.get("bundle_id"))
             if ioc_match:
                 self.alertstore.critical(
                     ioc_match.message,
