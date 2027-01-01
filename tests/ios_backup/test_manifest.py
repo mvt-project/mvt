@@ -193,6 +193,23 @@ class TestManifestModule:
         assert moved["missing"] is True
         assert sum(bool(result.get("missing")) for result in m.results) == 1080
 
+    @pytest.mark.parametrize(
+        "content", ["not json", "[]", "{}", '{"file_ids": [1]}', '{"file_ids": null}']
+    )
+    def test_manifest_ignores_an_invalid_record_of_excluded_files(
+        self, tmp_path, caplog, content
+    ):
+        backup_path = tmp_path / "backup"
+        shutil.copytree(get_ios_backup_folder(), backup_path)
+        (backup_path / "excluded_files.json").write_text(content)
+
+        m = Manifest(target_path=str(backup_path))
+        m.run()
+
+        assert sum(bool(result.get("missing")) for result in m.results) == 1079
+        assert all("excluded" not in result for result in m.results)
+        assert "Unable to read the list of files left out" in caplog.text
+
     def test_detection(self, indicator_file):
         m = Manifest(target_path=get_ios_backup_folder())
         ind = Indicators(log=logging.getLogger())

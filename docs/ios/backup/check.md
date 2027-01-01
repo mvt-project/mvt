@@ -58,6 +58,28 @@ You can specify the password in the environment variable `MVT_IOS_BACKUP_PASSWOR
 MVT_IOS_BACKUP_PASSWORD="mypassword" mvt-ios decrypt-backup -d /path/to/decrypted /path/to/backup
 ```
 
+### Decrypting only some of the files
+
+By default MVT decrypts the whole backup. If you need less, or if the person you are helping does not want their photos to be decrypted, you can select what to decrypt:
+
+- `--domain` only decrypts the files of the matching domains.
+- `--path` only decrypts the files whose path inside their domain matches.
+- `--exclude-media` skips images, videos and audio files, recognised by their extension. Files without an extension, or with an unusual one, are still decrypted. Attachments of messages are skipped too, and those have been used in real attacks.
+
+`--domain` and `--path` can be repeated and accept the wildcards `*`, `?` and `[...]`. They are case sensitive, and `*` also matches slashes. If you use both options, a file has to match both.
+
+```bash
+mvt-ios decrypt-backup -d /path/to/decrypted --exclude-media /path/to/backup
+mvt-ios decrypt-backup -d /path/to/decrypted --domain HomeDomain --path 'Library/SMS/*' /path/to/backup
+```
+
+The decrypted `Manifest.db` still lists every file. MVT writes the IDs of the files it left out to `excluded_files.json` in the destination folder, and the `Manifest` module marks them as `excluded` rather than `missing`. `check-backup` warns that the results are partial.
+
+Use an empty destination folder: files left there by an earlier decryption are not removed.
+
+!!! warning
+    Modules cannot check the files you leave out. If a module finds nothing in a filtered backup, it does not mean that there was nothing to find. Decrypt the whole backup when you can.
+
 ## Run `mvt-ios` on a Backup
 
 Once you have a decrypted backup available for analysis you can use the `check-backup` subcommand:

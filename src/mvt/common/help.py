@@ -40,6 +40,15 @@ HELP_MSG_BACKUP_DESTINATION = (
     "Path to the folder where the decrypted backup should be stored"
 )
 HELP_MSG_DECRYPT_JOBS = "Number of files to decrypt concurrently"
+HELP_MSG_DECRYPT_DOMAIN = (
+    "Only decrypt files of the domains matching this pattern, for example "
+    "'AppDomain*' (can be invoked multiple times)"
+)
+HELP_MSG_DECRYPT_PATH = (
+    "Only decrypt files whose path in their domain matches this pattern, for "
+    "example 'Library/SMS/*' (can be invoked multiple times)"
+)
+HELP_MSG_DECRYPT_EXCLUDE_MEDIA = "Do not decrypt images, videos and audio files"
 HELP_MSG_IOS_BACKUP_PASSWORD = (
     "Password to use to decrypt the backup (or, set the {MVT_IOS_BACKUP_PASSWORD} "
     "environment variable)"

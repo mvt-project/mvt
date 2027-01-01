@@ -11,6 +11,7 @@ from mvt.common.command import Command
 from mvt.common.indicators import Indicators
 from mvt.common.module import MVTModule
 
+from .decrypt_filters import read_excluded_files
 from .modules.backup import BACKUP_MODULES
 from .modules.mixed import MIXED_MODULES
 
@@ -61,6 +62,27 @@ class CmdIOSCheckBackup(Command):
 
     def init(self) -> None:
         self.log.info("Checking iTunes backup located at: %s", self.target_path)
+        self._warn_about_excluded_files()
+
+    def _warn_about_excluded_files(self) -> None:
+        """Warn when `decrypt-backup` was asked to leave files out of the backup."""
+        if not self.target_path:
+            return
+        try:
+            excluded_files = len(read_excluded_files(self.target_path))
+        except (OSError, ValueError) as exc:
+            self.log.warning(
+                "Unable to read the list of files left out of the decrypted "
+                "backup: %s. The results might be partial.",
+                exc,
+            )
+            return
+        if excluded_files:
+            self.log.warning(
+                "%d files were left out when this backup was decrypted. Modules "
+                "cannot check them, so the results are partial.",
+                excluded_files,
+            )
 
     def resolve_backup_path(self) -> bool:
         target_path = getattr(self, "target_path", None)

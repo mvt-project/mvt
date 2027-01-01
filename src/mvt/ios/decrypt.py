@@ -29,6 +29,11 @@ from iphone_backup_decrypt import (
 from iphone_backup_decrypt.utils import BackupKeyBag, FilePlist
 
 from .decrypt_config import DEFAULT_DECRYPT_WORKERS, MAX_DECRYPT_WORKERS
+from .decrypt_filters import (
+    EXCLUDED_FILES_NAME,
+    DecryptFilters,
+    write_excluded_files,
+)
 
 log = logging.getLogger(__name__)
 
@@ -100,16 +105,20 @@ class DecryptBackup:
         backup_path: str,
         dest_path: Optional[str] = None,
         max_workers: int = DEFAULT_DECRYPT_WORKERS,
+        filters: Optional[DecryptFilters] = None,
     ) -> None:
         """Decrypts an encrypted iOS backup.
         :param backup_path: Path to the encrypted backup folder
         :param dest_path: Path to the folder where to store the decrypted backup
+        :param max_workers: Number of files to decrypt concurrently
+        :param filters: Selection of the files to decrypt, all by default
         """
         self.backup_path = os.path.abspath(backup_path)
         self.dest_path = dest_path
         if not 1 <= max_workers <= MAX_DECRYPT_WORKERS:
             raise ValueError(f"max_workers must be between 1 and {MAX_DECRYPT_WORKERS}")
         self.max_workers = max_workers
+        self.filters = filters or DecryptFilters()
         self._backup: Optional[MVTEncryptedBackup] = None
         self._decryption_key: Optional[str] = None
 
@@ -190,6 +199,12 @@ class DecryptBackup:
         # Extract a decrypted Manifest.db to the destination folder.
         self._backup.save_manifest_file(output_filename=manifest_path)
 
+        # A record left by an earlier run does not describe this one.
+        excluded_path = Path(self.dest_path) / EXCLUDED_FILES_NAME
+        excluded_path.unlink(missing_ok=True)
+        excluded_ids: list[str] = []
+        selected_files = 0
+
         # Iterate over all files in the backup and decrypt them,
         # preserving the XX/file_id directory structure that downstream
         # modules expect.
@@ -215,6 +230,13 @@ class DecryptBackup:
                             source_file_path,
                         )
                         continue
+
+                    # Only files which are in the source backup count as
+                    # excluded. The others are still gaps in the acquisition.
+                    if not self.filters.selects(domain, relative_path):
+                        excluded_ids.append(file_id)
+                        continue
+                    selected_files += 1
 
                     output_path = dest_root / file_id[:2] / file_id
                     if not output_path.resolve().is_relative_to(dest_root):
@@ -252,6 +274,16 @@ class DecryptBackup:
                         self._wait_for_files(pending)
 
             self._wait_for_files(pending, all_files=True)
+
+        if self.filters:
+            write_excluded_files(self.dest_path, self.filters, excluded_ids)
+            log.info(
+                "Left out %d files because of the filters. They are listed in %s",
+                len(excluded_ids),
+                excluded_path,
+            )
+            if not selected_files:
+                log.warning("The filters do not match any file of the backup!")
 
         # Copying over the root plist files as well.
         for file_name in os.listdir(self.backup_path):
