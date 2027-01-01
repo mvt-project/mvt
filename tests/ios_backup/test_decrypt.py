@@ -4,16 +4,24 @@
 #   https://license.mvt.re/1.1/
 
 import hashlib
+import json
 import logging
 import plistlib
 import sqlite3
 import threading
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
+from click.testing import CliRunner
 from Crypto.Cipher import AES
 
+from mvt.common.module import run_module
+from mvt.ios.cli import decrypt_backup
+from mvt.ios.cmd_check_backup import CmdIOSCheckBackup
 from mvt.ios.decrypt import DecryptBackup, MVTEncryptedBackup
+from mvt.ios.decrypt_filters import DecryptFilters, write_excluded_files
+from mvt.ios.modules.backup.manifest import Manifest
 
 
 def _encrypted_file(backup_path, file_id, key, plaintext):
@@ -309,3 +317,203 @@ def test_process_backup_logs_worker_errors(mocker, tmp_path, caplog):
         decryptor.process_backup()
 
     assert "Failed to decrypt file failing-file: broken file" in caplog.text
+
+
+# File ID, domain and path of the files in the manifest of the test backup.
+FILTERED_FILES = [
+    ("aa" + "1" * 38, "HomeDomain", "Library/SMS/sms.db"),
+    ("bb" + "2" * 38, "MediaDomain", "Library/SMS/Attachments/01/IMG_1.HEIC"),
+    ("cc" + "3" * 38, "CameraRollDomain", "Media/DCIM/100APPLE/IMG_2.MOV"),
+    ("dd" + "4" * 38, "AppDomain-com.example.app", "Documents/notes.txt"),
+]
+# Listed in the manifest, but absent from the source backup.
+ABSENT_FILE = ("ee" + "5" * 38, "CameraRollDomain", "Media/DCIM/100APPLE/IMG_3.JPG")
+
+
+@pytest.fixture
+def unlocked_backup(mocker, tmp_path):
+    """A source backup on disk, and a stand-in for its unlocked reader."""
+    backup_path = tmp_path / "backup"
+    backup_path.mkdir()
+    for file_id, _, _ in FILTERED_FILES:
+        source_path = backup_path / file_id[:2] / file_id
+        source_path.parent.mkdir()
+        source_path.write_bytes(b"encrypted")
+
+    manifest = tmp_path / "Manifest.db"
+    conn = sqlite3.connect(manifest)
+    conn.execute("CREATE TABLE Files(fileID, domain, relativePath, file, flags)")
+    conn.executemany(
+        "INSERT INTO Files VALUES (?, ?, ?, NULL, 1)", [*FILTERED_FILES, ABSENT_FILE]
+    )
+    conn.commit()
+    conn.close()
+
+    @contextmanager
+    def manifest_db_cursor():
+        conn = sqlite3.connect(manifest)
+        try:
+            yield conn.cursor()
+        finally:
+            conn.close()
+
+    backup = mocker.MagicMock()
+    backup.save_manifest_file.side_effect = lambda *, output_filename: Path(
+        output_filename
+    ).write_bytes(manifest.read_bytes())
+    backup.manifest_db_cursor.side_effect = manifest_db_cursor
+    backup.extract_file_by_id.side_effect = lambda *, output_filename, **kwargs: Path(
+        output_filename
+    ).write_bytes(b"decrypted")
+    return backup_path, backup
+
+
+def _decrypted_paths(destination):
+    return {
+        relative_path
+        for file_id, _, relative_path in FILTERED_FILES
+        if (destination / file_id[:2] / file_id).is_file()
+    }
+
+
+SMS_DB, ATTACHMENT, VIDEO, NOTES = (path for _, _, path in FILTERED_FILES)
+
+
+@pytest.mark.parametrize("max_workers", [1, 4])
+@pytest.mark.parametrize(
+    "filters, expected",
+    [
+        ({}, {SMS_DB, ATTACHMENT, VIDEO, NOTES}),
+        ({"domains": ["HomeDomain"]}, {SMS_DB}),
+        ({"domains": ["HomeDomain", "AppDomain*"]}, {SMS_DB, NOTES}),
+        ({"domains": ["homedomain"]}, set()),
+        ({"paths": ["Library/SMS/*"]}, {SMS_DB, ATTACHMENT}),
+        ({"paths": ["Library/SMS/sms.db", "*.txt"]}, {SMS_DB, NOTES}),
+        ({"domains": ["MediaDomain"], "paths": ["Library/SMS/*"]}, {ATTACHMENT}),
+        ({"exclude_media": True}, {SMS_DB, NOTES}),
+        ({"paths": ["Library/SMS/*"], "exclude_media": True}, {SMS_DB}),
+    ],
+)
+def test_process_backup_decrypts_only_selected_files(
+    tmp_path, unlocked_backup, max_workers, filters, expected
+):
+    backup_path, backup = unlocked_backup
+    destination = tmp_path / "destination"
+    decryptor = DecryptBackup(
+        str(backup_path),
+        str(destination),
+        max_workers=max_workers,
+        filters=DecryptFilters(**filters),
+    )
+    decryptor._backup = backup
+
+    decryptor.process_backup()
+
+    assert _decrypted_paths(destination) == expected
+    assert (destination / "excluded_files.json").exists() is bool(filters)
+
+
+def test_manifest_tells_excluded_files_from_missing_ones(tmp_path, unlocked_backup):
+    backup_path, backup = unlocked_backup
+    destination = tmp_path / "destination"
+    decryptor = DecryptBackup(
+        str(backup_path), str(destination), filters=DecryptFilters(exclude_media=True)
+    )
+    decryptor._backup = backup
+    decryptor.process_backup()
+
+    record = json.loads((destination / "excluded_files.json").read_text())
+    assert record == {
+        "domains": [],
+        "paths": [],
+        "exclude_media": True,
+        "file_ids": [FILTERED_FILES[1][0], FILTERED_FILES[2][0]],
+    }
+
+    m = Manifest(target_path=str(destination))
+    run_module(m)
+    results = {result["relative_path"]: result for result in m.results}
+    # The manifest still lists every file.
+    assert len(results) == 5
+    for path in (ATTACHMENT, VIDEO):
+        assert results[path]["excluded"] is True
+        assert "missing" not in results[path]
+    # This one matches the filter too, but was never acquired.
+    assert results[ABSENT_FILE[2]]["missing"] is True
+    assert "excluded" not in results[ABSENT_FILE[2]]
+    for path in (SMS_DB, NOTES):
+        assert not {"excluded", "missing"} & results[path].keys()
+
+
+def test_unfiltered_decryption_removes_an_earlier_record(tmp_path, unlocked_backup):
+    backup_path, backup = unlocked_backup
+    destination = tmp_path / "destination"
+    for filters in (DecryptFilters(domains=["HomeDomain"]), None):
+        decryptor = DecryptBackup(str(backup_path), str(destination), filters=filters)
+        decryptor._backup = backup
+        decryptor.process_backup()
+
+    assert not (destination / "excluded_files.json").exists()
+    assert len(_decrypted_paths(destination)) == len(FILTERED_FILES)
+
+
+def test_process_backup_warns_when_the_filters_match_nothing(
+    tmp_path, unlocked_backup, caplog
+):
+    backup_path, backup = unlocked_backup
+    decryptor = DecryptBackup(
+        str(backup_path),
+        str(tmp_path / "destination"),
+        filters=DecryptFilters(paths=["sms.db"]),
+    )
+    decryptor._backup = backup
+    with caplog.at_level(logging.WARNING, logger="mvt.ios.decrypt"):
+        decryptor.process_backup()
+
+    assert "The filters do not match any file" in caplog.text
+
+
+def test_decrypt_backup_command_passes_the_filters(mocker, tmp_path, unlocked_backup):
+    backup_path, backup = unlocked_backup
+    destination = tmp_path / "destination"
+
+    def unlock(self, password):
+        self._backup = backup
+
+    mocker.patch.object(DecryptBackup, "decrypt_with_password", unlock)
+    result = CliRunner().invoke(
+        decrypt_backup,
+        ["-d", str(destination), "-p", "password", "--domain", "HomeDomain"]
+        + ["--domain", "MediaDomain", "--path", "Library/*", "--exclude-media"]
+        + [str(backup_path)],
+    )
+
+    assert result.exit_code == 0, result.output
+    assert _decrypted_paths(destination) == {SMS_DB}
+
+
+def test_exclude_media_keeps_files_without_a_path():
+    filters = DecryptFilters(exclude_media=True)
+    assert filters.selects("HomeDomain", None)
+    assert filters.selects(None, "Library/SMS/sms.db")
+    assert not filters.selects(None, "Media/DCIM/100APPLE/IMG_1.HEIC")
+
+
+def _check_backup_warnings(caplog, target_path):
+    with caplog.at_level(logging.WARNING):
+        CmdIOSCheckBackup(target_path=str(target_path), module_name="SMS").init()
+    return caplog.text
+
+
+def test_check_backup_warns_about_excluded_files(tmp_path, caplog):
+    write_excluded_files(str(tmp_path), DecryptFilters(exclude_media=True), ["a", "b"])
+    assert "2 files were left out" in _check_backup_warnings(caplog, tmp_path)
+
+
+def test_check_backup_warns_about_an_invalid_record(tmp_path, caplog):
+    (tmp_path / "excluded_files.json").write_text("[]", encoding="utf-8")
+    assert "Unable to read the list" in _check_backup_warnings(caplog, tmp_path)
+
+
+def test_check_backup_does_not_warn_without_a_record(tmp_path, caplog):
+    assert "left out" not in _check_backup_warnings(caplog, tmp_path)

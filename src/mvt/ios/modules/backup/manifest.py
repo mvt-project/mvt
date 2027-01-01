@@ -20,6 +20,7 @@ from mvt.common.module_types import (
 from mvt.common.url import URL
 from mvt.common.utils import convert_datetime_to_iso, convert_unix_to_iso
 
+from ...decrypt_filters import read_excluded_files
 from ..base import IOSExtraction
 
 
@@ -128,6 +129,20 @@ class Manifest(IOSExtraction):
                         matched_indicator=ioc_match.ioc,
                     )
 
+    def _get_excluded_file_ids(self) -> set[str]:
+        """List the files which `decrypt-backup` was asked to leave out."""
+        if not self.target_path:
+            return set()
+        try:
+            return read_excluded_files(self.target_path)
+        except (OSError, ValueError) as exc:
+            self.log.warning(
+                "Unable to read the list of files left out of the decrypted "
+                "backup: %s. They will be reported as missing.",
+                exc,
+            )
+            return set()
+
     def run(self) -> None:
         if not self.target_path:
             raise DatabaseNotFoundError("target_path is not set")
@@ -154,7 +169,9 @@ class Manifest(IOSExtraction):
         # its manifest. Only regular files are stored in the backup folder, so
         # directories and symlinks (flags 2 and 4) are not looked up.
         stored_file_ids = self._get_stored_backup_file_ids()
+        excluded_file_ids = self._get_excluded_file_ids()
         missing_files = 0
+        excluded_files = 0
 
         for file_entry in cur:
             file_data = {}
@@ -174,16 +191,20 @@ class Manifest(IOSExtraction):
                 and file_data["flags"] == 1
                 and file_data["fileID"] not in stored_file_ids
             ):
-                # Without this, a module which found nothing for one of these
-                # files would look like a negative result rather than a gap in
-                # the acquisition.
-                cleaned_metadata["missing"] = True
-                missing_files += 1
-                self.log.debug(
-                    "File %s is listed in the manifest but was not found in the "
-                    "backup folder",
-                    cleaned_metadata["relative_path"],
-                )
+                if file_data["fileID"] in excluded_file_ids:
+                    cleaned_metadata["excluded"] = True
+                    excluded_files += 1
+                else:
+                    # Without this, a module which found nothing for one of
+                    # these files would look like a negative result rather than
+                    # a gap in the acquisition.
+                    cleaned_metadata["missing"] = True
+                    missing_files += 1
+                    self.log.debug(
+                        "File %s is listed in the manifest but was not found in "
+                        "the backup folder",
+                        cleaned_metadata["relative_path"],
+                    )
 
             if file_data["file"]:
                 try:
@@ -222,6 +243,13 @@ class Manifest(IOSExtraction):
         conn.close()
 
         self.log.info("Extracted a total of %d file metadata items", len(self.results))
+
+        if excluded_files:
+            self.log.warning(
+                "Found %d files listed in the manifest which were left out when "
+                "the backup was decrypted. Modules cannot check them.",
+                excluded_files,
+            )
 
         if missing_files:
             self.log.info(

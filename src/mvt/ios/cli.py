@@ -25,6 +25,9 @@ from mvt.common.help import (
     HELP_MSG_DECRYPT_BACKUP,
     HELP_MSG_BACKUP_DESTINATION,
     HELP_MSG_DECRYPT_JOBS,
+    HELP_MSG_DECRYPT_DOMAIN,
+    HELP_MSG_DECRYPT_PATH,
+    HELP_MSG_DECRYPT_EXCLUDE_MEDIA,
     HELP_MSG_IOS_BACKUP_PASSWORD,
     HELP_MSG_BACKUP_KEYFILE,
     HELP_MSG_HASHES,
@@ -140,6 +143,9 @@ def version():
     show_default=True,
     help=HELP_MSG_DECRYPT_JOBS,
 )
+@click.option("--domain", "domains", multiple=True, help=HELP_MSG_DECRYPT_DOMAIN)
+@click.option("--path", "paths", multiple=True, help=HELP_MSG_DECRYPT_PATH)
+@click.option("--exclude-media", is_flag=True, help=HELP_MSG_DECRYPT_EXCLUDE_MEDIA)
 @click.option(
     "--password",
     "-p",
@@ -158,10 +164,23 @@ def version():
 @click.option("--hashes", "-H", is_flag=True, help=HELP_MSG_HASHES)
 @click.argument("BACKUP_PATH", type=click.Path(exists=True))
 @click.pass_context
-def decrypt_backup(ctx, destination, jobs, password, key_file, hashes, backup_path):
+def decrypt_backup(
+    ctx,
+    destination,
+    jobs,
+    domains,
+    paths,
+    exclude_media,
+    password,
+    key_file,
+    hashes,
+    backup_path,
+):
     from .decrypt import DecryptBackup
+    from .decrypt_filters import DecryptFilters
 
-    backup = DecryptBackup(backup_path, destination, max_workers=jobs)
+    filters = DecryptFilters(domains, paths, exclude_media)
+    backup = DecryptBackup(backup_path, destination, max_workers=jobs, filters=filters)
 
     if key_file:
         if MVT_IOS_BACKUP_PASSWORD in os.environ:
