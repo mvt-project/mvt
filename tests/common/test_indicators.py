@@ -509,3 +509,33 @@ class TestIndicators:
             match = ind.check_url(url)
             assert match is not None
             assert match.ioc.value == "web.evil.com"
+
+    @pytest.mark.parametrize(
+        "check, key, value",
+        [
+            ("check_file_hash", "file:hashes.sha256", "a1" * 32),
+            ("check_app_certificate_hash", "app:cert.sha1", "b2" * 20),
+            ("check_app_id", "app:id", "com.Example.App"),
+        ],
+    )
+    def test_check_ignores_case_and_keeps_first_match(self, check, key, value):
+        ind = Indicators()
+        for name, spelling in (("First", value), ("Second", value.upper())):
+            collection = ind._new_collection(name=name, file_name="review.stix2")
+            ind._process_indicator({"pattern": f"[{key}='{spelling}']"}, collection)
+            ind.ioc_collections.append(collection)
+
+        for spelling in (value, value.lower(), value.upper()):
+            match = getattr(ind, check)(spelling)
+            assert match
+            assert match.ioc.value == value
+            assert match.ioc.name == "First"
+        assert getattr(ind, check)(value[:-1]) is None
+
+    def test_indicators_loaded_after_a_check_are_used(self, indicator_file):
+        file_hash = "570cd76bf49cf52e0cb347a68bdcf0590b2eaece134e1b1eba7e8d66261bdbe6"
+        ind = Indicators(log=logging)
+        assert ind.check_file_hash(file_hash) is None
+
+        ind.load_indicators_files([indicator_file], load_default=False)
+        assert ind.check_file_hash(file_hash)
