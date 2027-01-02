@@ -5,6 +5,7 @@
 
 import logging
 import os
+from collections import defaultdict
 from typing import Optional
 
 from mvt.common.module_types import (
@@ -66,6 +67,11 @@ class SafariHistory(IOSExtraction):
         }
 
     def _find_injections(self):
+        # Visit IDs are only unique within one database.
+        visits = defaultdict(list)
+        for result in self.results:
+            visits[(result["safari_history_db"], result["visit_id"])].append(result)
+
         for result in self.results:
             # We presume injections only happen on HTTP visits.
             if not result["url"].lower().startswith("http://"):
@@ -80,14 +86,9 @@ class SafariHistory(IOSExtraction):
             except Exception:
                 origin_domain = ""
 
-            # We loop again through visits in order to find redirect record.
-            for redirect in self.results:
-                if redirect["safari_history_db"] != result["safari_history_db"]:
-                    continue
-
-                if redirect["visit_id"] != result["redirect_destination"]:
-                    continue
-
+            # We look up the redirect record by its visit ID.
+            redirect_key = (result["safari_history_db"], result["redirect_destination"])
+            for redirect in visits.get(redirect_key, []):
                 try:
                     redirect_domain = URL(redirect["url"]).domain
                 except Exception:

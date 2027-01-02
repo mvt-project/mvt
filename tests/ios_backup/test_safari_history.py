@@ -151,6 +151,41 @@ class TestSafariHistoryModule:
         assert len(m.results) == 3
         assert len(m.alertstore.alerts) == 0
 
+    def test_fast_redirect_to_another_domain(self, fs_dump_with_safari_profile):
+        history_db = (
+            Path(fs_dump_with_safari_profile)
+            / "private"
+            / "var"
+            / "mobile"
+            / "Library"
+            / "Safari"
+            / "History.db"
+        )
+        with sqlite3.connect(history_db) as conn:
+            conn.execute(
+                "UPDATE history_items SET url = ? WHERE id = 1;",
+                ("http://start.example.com/page",),
+            )
+            conn.execute(
+                "INSERT INTO history_items VALUES (2, ?);",
+                ("https://other.example.org/page",),
+            )
+            conn.execute(
+                "UPDATE history_visits SET redirect_destination = 2 WHERE id = 1;"
+            )
+            conn.execute(
+                "INSERT INTO history_visits VALUES (2, 2, 726100000.1, 1, NULL);"
+            )
+
+        m = SafariHistory(target_path=fs_dump_with_safari_profile)
+        m.is_fs_dump = True
+        run_module(m)
+
+        assert len(m.alertstore.alerts) == 1
+        alert = m.alertstore.alerts[0]
+        assert alert.message.startswith("Redirect took less than a second!")
+        assert alert.event["url"] == "http://start.example.com/page"
+
     def test_detection_in_profile(self, backup_with_safari_profile, indicator_file):
         """An indicator only visited inside a Safari profile still alerts."""
         m = SafariHistory(target_path=backup_with_safari_profile)
