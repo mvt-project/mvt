@@ -10,7 +10,7 @@ import os
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from functools import lru_cache
-from typing import Any, Dict, Iterator, List, Optional, Sequence
+from typing import Any, Dict, Iterator, List, Optional, Sequence, Tuple
 
 import ahocorasick
 
@@ -52,6 +52,7 @@ class Indicators:
         self.ioc_collections: List[Dict[str, Any]] = []
         self.total_ioc_count = 0
         self.resolved_urls: Dict[str, str] = {}
+        self._ioc_lookups: Dict[str, Tuple[int, Dict[str, Indicator]]] = {}
 
     def _load_downloaded_indicators(self) -> None:
         if not os.path.isdir(MVT_INDICATORS_FOLDER):
@@ -364,6 +365,23 @@ class Indicators:
                     name=ioc_collection["name"],
                     stix2_file_name=ioc_collection["stix2_file_name"],
                 )
+
+    def _find_ioc(self, ioc_type: str, value: str) -> Optional[Indicator]:
+        """
+        Find the first indicator of a type with the given value, ignoring case.
+
+        The lists of file hashes are long and every file of a device is checked
+        against them, so the values are kept in a dictionary. It is built again
+        when the number of indicators has changed.
+        """
+        ioc_count = sum(len(coll.get(ioc_type, [])) for coll in self.ioc_collections)
+        lookup_count, lookup = self._ioc_lookups.get(ioc_type, (0, {}))
+        if lookup_count != ioc_count:
+            lookup = {}
+            for ioc in self.get_iocs(ioc_type):
+                lookup.setdefault(ioc.value.lower(), ioc)
+            self._ioc_lookups[ioc_type] = (ioc_count, lookup)
+        return lookup.get(value.lower())
 
     @lru_cache()
     def get_ioc_matcher(
@@ -754,12 +772,12 @@ class Indicators:
         else:
             hash_type = "sha256"
 
-        for ioc in self.get_iocs("files_" + hash_type):
-            if file_hash.lower() == ioc.value.lower():
-                return IndicatorMatch(
-                    ioc=ioc,
-                    message=f'Found a known suspicious file with hash "{file_hash}" matching indicators from "{ioc.name}"',
-                )
+        ioc = self._find_ioc("files_" + hash_type, file_hash)
+        if ioc:
+            return IndicatorMatch(
+                ioc=ioc,
+                message=f'Found a known suspicious file with hash "{file_hash}" matching indicators from "{ioc.name}"',
+            )
 
         return None
 
@@ -774,12 +792,12 @@ class Indicators:
         if not cert_hash:
             return None
 
-        for ioc in self.get_iocs("app_cert_hashes"):
-            if cert_hash.lower() == ioc.value.lower():
-                return IndicatorMatch(
-                    ioc=ioc,
-                    message=f'Found a known suspicious app certfificate with hash "{cert_hash}" matching indicators from "{ioc.name}"',
-                )
+        ioc = self._find_ioc("app_cert_hashes", cert_hash)
+        if ioc:
+            return IndicatorMatch(
+                ioc=ioc,
+                message=f'Found a known suspicious app certfificate with hash "{cert_hash}" matching indicators from "{ioc.name}"',
+            )
 
         return None
 
@@ -795,12 +813,12 @@ class Indicators:
         if not app_id:
             return None
 
-        for ioc in self.get_iocs("app_ids"):
-            if app_id.lower() == ioc.value.lower():
-                return IndicatorMatch(
-                    ioc=ioc,
-                    message=f'Found a known suspicious app with ID "{app_id}" matching indicators from "{ioc.name}"',
-                )
+        ioc = self._find_ioc("app_ids", app_id)
+        if ioc:
+            return IndicatorMatch(
+                ioc=ioc,
+                message=f'Found a known suspicious app with ID "{app_id}" matching indicators from "{ioc.name}"',
+            )
 
         return None
 
